@@ -1,0 +1,21 @@
+# A synthetic daemon manifest, not a real module: a command that carries a JSON body and
+# a title. The body's shape is the module's own (`NewEntry` in its OpenAPI), never the
+# contract's.
+contract_version = "0.1"
+name = "example-daemon"
+code = "EXD"
+version = "0.1.0"
+kind = "daemon"
+language = "python"
+description = "An example daemon that keeps a journal of entries"
+service_unit = "example-daemon.service"
+base_url = "http://127.0.0.1:7899"
+openapi_url = "http://127.0.0.1:7899/openapi.json"
+console_route = "/example"
+
+[commands.entry-add]
+tier = "safe"
+title = "Add entry"
+description = "Create an entry; never writes over an existing one"
+route = { method = "POST", path = "/entries" }
+body = "json"

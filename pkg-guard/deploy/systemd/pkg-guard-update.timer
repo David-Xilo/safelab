@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily pkg-guard index update
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target

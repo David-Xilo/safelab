@@ -1,0 +1,63 @@
+# safehouse-hub system unit (User=safehouse).
+# Serves /run/safehouse/hub.sock (mode 0660 in 0750 /run/safehouse, SO_PEERCRED)
+# and reads modules through /run/safehouse/gateway.sock (SO_PEERCRED).
+# Optional /etc/safehouse/hub.env (mode 0600, owned by safehouse) supplies extra
+# environment variables when present.
+# The daemon sends WATCHDOG=1 after each pass; after 10 minutes without a pass, systemd
+# restarts it. LimitCORE=0 and CoredumpFilter=0 keep store memory out of core dumps on
+# watchdog SIGABRT.
+# Desktop notifications go over /run/safehouse-notify/notify.sock (fixed severity/count
+# enums only) to the desktop session's safehouse-notify user unit. Drop the
+# --notify-socket/--notify-user/--notify-group flags from ExecStart to disable them.
+[Unit]
+Description=safehouse hub: incidents, alert evaluation and the weekly digest
+After=network.target
+
+[Service]
+Type=simple
+User=safehouse
+Group=safehouse
+SupplementaryGroups=safehouse-notify
+ExecStart=/usr/local/bin/safehouse-hub-lean run --listen /run/safehouse/hub.sock --gateway /run/safehouse/gateway.sock --state-dir /var/lib/safehouse-hub --write-token /etc/safehouse/write.token --notify-socket /run/safehouse-notify/notify.sock --notify-user @DESKTOP_USER@ --notify-group safehouse-notify
+EnvironmentFile=-/etc/safehouse/hub.env
+RuntimeDirectory=safehouse
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+StateDirectory=safehouse-hub
+StateDirectoryMode=0700
+Restart=always
+RestartSec=10
+WatchdogSec=10min
+NotifyAccess=main
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=1G
+MemorySwapMax=0
+LimitCORE=0
+CoredumpFilter=0
+
+[Install]
+WantedBy=multi-user.target

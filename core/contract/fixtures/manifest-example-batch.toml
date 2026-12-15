@@ -1,0 +1,11 @@
+# A synthetic batch manifest, not a real module: a status command as an argv array, no
+# read commands and no commands.
+contract_version = "0.1"
+name = "example-batch"
+code = "EXB"
+version = "0.1.0"
+kind = "batch"
+language = "python"
+description = "An example batch tool that turns gathered sources into reports"
+status_command = ["example-batch", "status", "--json"]
+console_route = "/example-batch"

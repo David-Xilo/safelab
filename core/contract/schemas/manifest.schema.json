@@ -1,0 +1,533 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safehouse.local/contract/0.1/manifest.schema.json",
+  "title": "Module manifest (safehouse.module.toml, after TOML parsing)",
+  "type": "object",
+  "propertyNames": {
+    "not": {
+      "enum": [
+        "__proto__",
+        "constructor",
+        "prototype"
+      ]
+    },
+    "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$"
+  },
+  "required": [
+    "contract_version",
+    "name",
+    "code",
+    "version",
+    "kind",
+    "language"
+  ],
+  "$defs": {
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1024
+      },
+      "description": "Run without a shell; an element \"{name}\" is replaced whole by the param name"
+    },
+    "route": {
+      "type": "object",
+      "required": [
+        "method",
+        "path"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "enum": [
+            "POST",
+            "PUT",
+            "DELETE"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^(?:/|(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)+)$",
+          "not": {
+            "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+          },
+          "description": "Relative to base_url; a segment \"{name}\" is replaced whole by the param name"
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "required": [
+        "tier"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "tier": {
+          "enum": [
+            "safe",
+            "confirm",
+            "typed",
+            "cli"
+          ],
+          "description": "safe: runs at once; confirm: a dialog first; typed: the user types confirm_param's value; cli: copy only, never run by the gateway"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+          "description": "The console's button label; the console falls back to the command's name"
+        },
+        "body": {
+          "const": "json",
+          "description": "POST or PUT route commands without an inverse: the call carries a JSON object, passed through unchanged and typed by the module's OpenAPI"
+        },
+        "argv": {
+          "$ref": "#/$defs/argv"
+        },
+        "route": {
+          "$ref": "#/$defs/route"
+        },
+        "params": {
+          "type": "object",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,63}$",
+            "not": {
+              "enum": [
+                "__proto__",
+                "constructor",
+                "prototype"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/param"
+          }
+        },
+        "preview": {
+          "description": "A read-only dry run, in the same form as the command's target",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "argv"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "argv": {
+                  "$ref": "#/$defs/argv"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "route"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "route": {
+                  "$ref": "#/$defs/route"
+                }
+              }
+            }
+          ]
+        },
+        "inverse": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "description": "Another command in this catalogue that undoes this one"
+        },
+        "confirm_param": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "typed tier: the param whose value the user types to confirm"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "argv"
+          ],
+          "not": {
+            "required": [
+              "route"
+            ]
+          }
+        },
+        {
+          "required": [
+            "route"
+          ],
+          "not": {
+            "required": [
+              "argv"
+            ]
+          }
+        }
+      ],
+      "if": {
+        "properties": {
+          "tier": {
+            "const": "typed"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "confirm_param"
+        ]
+      },
+      "dependentSchemas": {
+        "body": {
+          "required": [
+            "route"
+          ],
+          "properties": {
+            "route": {
+              "properties": {
+                "method": {
+                  "enum": [
+                    "POST",
+                    "PUT"
+                  ]
+                }
+              }
+            }
+          },
+          "not": {
+            "required": [
+              "inverse"
+            ]
+          }
+        }
+      }
+    },
+    "read": {
+      "type": "object",
+      "required": [
+        "argv",
+        "description"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "What the read returns and when to use it: the MCP tool's description"
+        }
+      }
+    },
+    "operation_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "An operationId in openapi_url, set explicitly on the operation"
+    },
+    "mcp_operation": {
+      "type": "object",
+      "required": [
+        "id",
+        "description"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/operation_id"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "What the operation returns and when to use it: the MCP tool's description"
+        }
+      }
+    },
+    "param": {
+      "type": "object",
+      "required": [
+        "pattern"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "A regular expression the whole value must match"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  },
+  "properties": {
+    "contract_version": {
+      "const": "0.1"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "description": "Repository name"
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z]{2,5}$",
+      "description": "The module's short upper-case code, e.g. SNIFF"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "enum": [
+        "daemon",
+        "batch"
+      ]
+    },
+    "language": {
+      "enum": [
+        "rust",
+        "go",
+        "python",
+        "typescript",
+        "c",
+        "cpp",
+        "lean"
+      ]
+    },
+    "description": {
+      "type": "string"
+    },
+    "service_unit": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9@_-]*\\.(service|timer)$"
+    },
+    "base_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 256,
+      "pattern": "^https?://(?:127\\.0\\.0\\.1|\\[::1\\]|localhost):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)*$",
+      "not": {
+        "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+      }
+    },
+    "unix_socket": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 107,
+      "pattern": "^(?:/(?:[\\x21-\\x2d\\x30-\\x7e][\\x21-\\x2e\\x30-\\x7e]*|\\.[\\x21-\\x2d\\x30-\\x7e][\\x21-\\x2e\\x30-\\x7e]*|\\.\\.[\\x21-\\x2e\\x30-\\x7e]+))+$",
+      "description": "Daemons: absolute path of the AF_UNIX stream socket (at most 107 printable ASCII bytes, Linux sun_path limit; no whitespace, control characters or . / .. segments)"
+    },
+    "openapi_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 256,
+      "pattern": "^https?://(?:127\\.0\\.0\\.1|\\[::1\\]|localhost):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)*$",
+      "not": {
+        "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+      }
+    },
+    "mcp_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 256,
+      "pattern": "^https?://(?:127\\.0\\.0\\.1|\\[::1\\]|localhost):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)*$",
+      "not": {
+        "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+      }
+    },
+    "mcp_operations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/operation_id"
+          },
+          {
+            "$ref": "#/$defs/mcp_operation"
+          }
+        ]
+      },
+      "description": "Daemons: the GET operations in openapi_url that the gateway serves as MCP tools <code>.<id>, each an operationId alone (a string) or {id, description} (an object). An operation not listed is never a tool, and a tool's description comes from this list, never from the OpenAPI document"
+    },
+    "stream_url": {
+      "type": "string",
+      "format": "uri",
+      "maxLength": 256,
+      "pattern": "^wss?://(?:127\\.0\\.0\\.1|\\[::1\\]|localhost):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)*$",
+      "not": {
+        "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+      },
+      "description": "Daemons: the live stream, a WebSocket at <base_url>/stream (contract README, Live streams)"
+    },
+    "console_route": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^(?:/|(?:/[^\\s\\x00-\\x1f\\x7f-\\x9f/?#\\\\%]+)+)$",
+      "not": {
+        "pattern": "(?:^|/)\\.\\.?(?:/|$)"
+      }
+    },
+    "status_command": {
+      "description": "Batch tools: the command that prints status --json, as an argv array (preferred) or a string",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "ocsf_classes": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1000,
+        "maximum": 9999
+      },
+      "uniqueItems": true
+    },
+    "read_commands": {
+      "type": "object",
+      "description": "Named read-only commands, each run without a shell and printing one JSON document; served by the gateway at /m/{module}/read/{name}. A described read is also the gateway's MCP tool <code>.<name>",
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "not": {
+          "enum": [
+            "__proto__",
+            "constructor",
+            "prototype"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/argv"
+          },
+          {
+            "$ref": "#/$defs/read"
+          }
+        ]
+      }
+    },
+    "commands": {
+      "type": "object",
+      "description": "Commands the module offers through the gateway, by name. Declared only; the gateway passes them through and audits them. Placeholder rules the schema cannot check are in the contract README",
+      "maxProperties": 64,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "not": {
+          "enum": [
+            "__proto__",
+            "constructor",
+            "prototype"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/command"
+      }
+    }
+  },
+  "dependentRequired": {
+    "base_url": [
+      "openapi_url"
+    ],
+    "openapi_url": [
+      "base_url"
+    ]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "daemon"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "service_unit"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "base_url",
+              "openapi_url"
+            ]
+          },
+          {
+            "required": [
+              "unix_socket"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "batch"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "status_command"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "mcp_operations"
+              ]
+            },
+            {
+              "required": [
+                "unix_socket"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

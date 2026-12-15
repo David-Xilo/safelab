@@ -1,0 +1,61 @@
+{
+  "events": [
+    {
+      "class_uid": 1007,
+      "category_uid": 1,
+      "activity_id": 1,
+      "type_uid": 100701,
+      "severity_id": 1,
+      "time": 4070944800000,
+      "time_dt": "2099-01-01T10:00:00Z",
+      "metadata": {
+        "uid": "01890000-0000-7000-8000-000000000021",
+        "version": "1.9.0",
+        "product": { "name": "traffic-sniffer", "vendor_name": "safehouse", "version": "0.0.0" }
+      },
+      "device": {
+        "type_id": 1,
+        "uid": "00000000-0000-4000-8000-000000000001",
+        "boot_uid": "00000000-0000-4000-8000-000000000002"
+      },
+      "process": {
+        "pid": 4242,
+        "uid": "0b6f2d8e-0000-5000-8000-000000000002",
+        "name": "example",
+        "parent_process": {
+          "pid": 4200,
+          "uid": "0b6f2d8e-0000-5000-8000-000000000001"
+        },
+        "session": {
+          "uid": "4100"
+        }
+      },
+      "unmapped": {
+        "sniff": { "origin": "agent" }
+      }
+    },
+    {
+      "class_uid": 1007,
+      "category_uid": 1,
+      "activity_id": 2,
+      "type_uid": 100702,
+      "severity_id": 1,
+      "time": 4070944860000,
+      "time_dt": "2099-01-01T10:01:00Z",
+      "metadata": {
+        "uid": "01890000-0000-7000-8000-000000000022",
+        "version": "1.9.0",
+        "product": { "name": "traffic-sniffer", "vendor_name": "safehouse", "version": "0.0.0" }
+      },
+      "device": {
+        "type_id": 1,
+        "uid": "00000000-0000-4000-8000-000000000001",
+        "boot_uid": "00000000-0000-4000-8000-000000000002"
+      },
+      "process": {
+        "pid": 4242,
+        "uid": "0b6f2d8e-0000-5000-8000-000000000002"
+      }
+    }
+  ]
+}

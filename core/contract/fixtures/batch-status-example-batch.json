@@ -1,0 +1,18 @@
+{
+  "contract_version": "0.1",
+  "module": "example-batch",
+  "version": "0.1.0",
+  "state": "waiting",
+  "last_run": {
+    "id": "2099-01-02T09-00-00Z",
+    "started": "2099-01-02T09:00:00Z",
+    "finished": "2099-01-02T09:41:12Z",
+    "outcome": "succeeded",
+    "cost_usd": 2.88,
+    "record": "data/runs/2099-01-02T09-00-00Z.jsonl"
+  },
+  "waiting": [
+    { "what": "reports", "why": "written, waiting for run --apply", "count": 8 },
+    { "what": "drafts", "why": "per-run cap of 30 reached", "count": 211 }
+  ]
+}

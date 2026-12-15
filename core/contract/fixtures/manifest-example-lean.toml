@@ -1,0 +1,9 @@
+# A synthetic batch manifest of a module written in Lean, not a real module.
+contract_version = "0.1"
+name = "example-lean"
+code = "EXL"
+version = "0.1.0"
+kind = "batch"
+language = "lean"
+description = "An example batch tool written in Lean"
+status_command = ["example-lean", "status", "--json"]

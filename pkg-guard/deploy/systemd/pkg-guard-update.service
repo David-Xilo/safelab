@@ -1,0 +1,35 @@
+[Unit]
+Description=pkg-guard: refresh the package indexes from the public OSV exports and CISA KEV, then audit the lockfiles and the host
+Documentation=https://github.com/David-Xilo/safelab/pkg-guard
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# A oneshot has no start timeout by default: a hung run would hold the unit in "activating"
+# and prevent future timer runs. Both lines together get 2 hours; each download times out on
+# its own within an hour (curl.c), so a slow download fails the update line and the audit
+# still runs.
+TimeoutStartSec=2h
+# Cap memory so a large rebuild fails cleanly instead of causing heavy host swapping.
+MemoryMax=2G
+# The "-" prefix keeps the audit running on the existing index when the download fails;
+# the failed update stays visible in `pkg-guard status --json`, while an audit failure still
+# fails the unit.
+ExecStart=-%h/.local/bin/pkg-guard update
+# The audit reads lockfiles under the directories listed in ~/.config/pkg-guard/audit-roots
+# (without that file it records a waiting status) and host sources: the running kernel and
+# dpkg packages, Go binaries in ~/go/bin and ~/.local/bin (read directly from ELF
+# .go.buildinfo), `uv tool list` and `npm ls -g --json` (offline). Absent tools are skipped
+# and counted.
+Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+ExecStart=%h/.local/bin/pkg-guard audit
+UMask=0077
+LimitCORE=0
+CoredumpFilter=0
+# Downloads public OSV data and the KEV catalogue only, so it needs IP access.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+NoNewPrivileges=yes
+# Keep settings enforced by unprivileged systemd user managers; mount-namespace options
+# such as ProtectSystem=/ProtectHome= are ignored when unprivileged user namespaces are
+# restricted.

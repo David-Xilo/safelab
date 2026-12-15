@@ -1,0 +1,37 @@
+{
+  "core_tag": "v0.13.0",
+  "page_note": "a key this core does not know",
+  "items": [
+    {
+      "uid": "example-1",
+      "title": "A fact from a newer module",
+      "module": "example-module",
+      "rule": "example:rule",
+      "kind": "example.kind",
+      "fact_key": "example-fact-1",
+      "status_id": 2,
+      "future_field": {
+        "nested": [
+          1,
+          "two",
+          null
+        ]
+      },
+      "action": {
+        "command": "look",
+        "params": {
+          "uid": "example-1"
+        },
+        "hint": "a key this core does not know"
+      },
+      "entities": [
+        {
+          "kind": "process",
+          "id": "0b6f2d8e-0000-5000-8000-000000000002",
+          "weight": 3
+        }
+      ]
+    }
+  ],
+  "next_cursor": null
+}

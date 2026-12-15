@@ -1,0 +1,10 @@
+contract_version="0.1"
+module="pkg-guard"
+version="$VERSION"
+lockfiles=2
+unread=1
+packages=4
+"pkg-UID",4,"Known-exploited vulnerability: npm/pkg-guard-test-rider-kev@1.2.3","npm","pkg-guard-test-rider-kev","1.2.3","$ROOT/riders/projects/app","package-lock.json",null,["GHSA-2099-aaaa-aaaa","GHSA-2099-bbbb-bbbb"],["CVE-2099-0002"],["CVE-2099-0002"],"critical"
+"pkg-UID",4,"Known-exploited vulnerability: npm/pkg-guard-test-rider-kev@1.2.3","npm","pkg-guard-test-rider-kev","1.2.3","$ROOT/riders/projects/old","package-lock.json",null,["GHSA-2099-aaaa-aaaa","GHSA-2099-bbbb-bbbb"],["CVE-2099-0002"],["CVE-2099-0002"],"critical"
+"pkg-UID",3,"Vulnerable package: npm/pkg-guard-test-plain@1.2.3","npm","pkg-guard-test-plain","1.2.3","$ROOT/riders/projects/app","package-lock.json",null,["GHSA-2099-aaaa-aaaa"],null,null,"high"
+"pkg-UID",3,"Vulnerable package: npm/pkg-guard-test-rider-crit@1.2.3","npm","pkg-guard-test-rider-crit","1.2.3","$ROOT/riders/projects/app","package-lock.json",null,["GHSA-2099-aaaa-aaaa","GHSA-2099-bbbb-bbbb"],null,null,"critical"

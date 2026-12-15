@@ -1,0 +1,10 @@
+name = "push-policy"
+version = "0.1.0"
+defaultTargets = ["PushPolicy", "traces"]
+
+[[lean_lib]]
+name = "PushPolicy"
+
+[[lean_exe]]
+name = "traces"
+root = "Traces"

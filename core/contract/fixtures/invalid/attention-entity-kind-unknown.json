@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "uid": "a",
+      "title": "t",
+      "module": "example-module",
+      "entities": [
+        {
+          "kind": "widget",
+          "id": "a"
+        }
+      ]
+    }
+  ],
+  "next_cursor": null
+}

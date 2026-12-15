@@ -1,0 +1,44 @@
+# safehouse-hub module manifest (safehouse-core contract).
+contract_version = "0.1"
+name = "safehouse-hub"
+code = "HUB"
+version = "0.1.0"
+kind = "daemon"
+language = "lean"
+description = "Incidents across the modules' findings, the daily alert evaluation and the weekly digest"
+service_unit = "safehouse-hub.service"
+unix_socket = "/run/safehouse/hub.sock"
+ocsf_classes = [2005]
+# Read operations exposed as read-only MCP tools (counts, IDs and fixed kind words only).
+mcp_operations = ["incidents", "incident", "digest_latest"]
+
+# Incident lifecycle decisions. A member finding's own decision goes to its owning module,
+# never through the hub.
+[commands.ack]
+tier = "safe"
+description = "Acknowledge an incident: In Progress"
+route = { method = "POST", path = "/incidents/{uid}/ack" }
+
+[commands.ack.params.uid]
+pattern = "^inc-[0-9a-f]{16}$"
+
+[commands.resolve]
+tier = "confirm"
+description = "Resolve an incident, with a reason; its members stay with their modules"
+route = { method = "POST", path = "/incidents/{uid}/resolve/{reason}" }
+inverse = "reopen"
+
+[commands.resolve.params.uid]
+pattern = "^inc-[0-9a-f]{16}$"
+
+[commands.resolve.params.reason]
+pattern = '^([^.\-\x00-\x1f\x7f\x85\u2028\u2029][^\x00-\x1f\x7f\x85\u2028\u2029]{0,199}|\.[^.\x00-\x1f\x7f\x85\u2028\u2029][^\x00-\x1f\x7f\x85\u2028\u2029]{0,198}|\.\.[^\x00-\x1f\x7f\x85\u2028\u2029]{1,198})$'
+description = "One printable line, up to 200 characters, not starting with - and not . or .."
+
+[commands.reopen]
+tier = "safe"
+description = "Reopen a resolved incident"
+route = { method = "POST", path = "/incidents/{uid}/reopen" }
+
+[commands.reopen.params.uid]
+pattern = "^inc-[0-9a-f]{16}$"

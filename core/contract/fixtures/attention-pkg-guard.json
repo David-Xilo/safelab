@@ -1,0 +1,42 @@
+{
+  "items": [
+    {
+      "uid": "pkg-0123456789abcdef0123456789abcdef",
+      "title": "Known malicious package requested: npm example-pkg 1.0.0",
+      "module": "pkg-guard",
+      "rule": "malicious-package",
+      "kind": "pkg.known-malicious",
+      "fact_key": "fact-0123456789abcdef0123456789abcdef",
+      "severity_id": 5,
+      "status_id": 1,
+      "first_seen": "2099-01-02T08:00:00Z",
+      "last_seen": "2099-01-02T08:00:00Z",
+      "count": 1,
+      "next_step": "Check the process that asked for it; accept it if you meant to.",
+      "action": {
+        "command": "accept",
+        "tier": "confirm",
+        "params": {
+          "uid": "pkg-0123456789abcdef0123456789abcdef"
+        }
+      },
+      "entities": [
+        {
+          "kind": "package",
+          "id": "npm/example-pkg@1.0.0"
+        },
+        {
+          "kind": "process",
+          "id": "0b6f2d8e-0000-5000-8000-000000000002"
+        }
+      ]
+    },
+    {
+      "uid": "pkg-fedcba9876543210fedcba9876543210",
+      "title": "Package install from an unknown registry",
+      "module": "pkg-guard",
+      "severity_id": null
+    }
+  ],
+  "next_cursor": null
+}

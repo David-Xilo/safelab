@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safehouse.local/contract/0.1/attention-request.schema.json",
+  "title": "The read of one attention page",
+  "description": "What a reader asks of an attention read. GET /attention takes these as query parameters. An attention read command takes them from the environment, SAFEHOUSE_READ_CURSOR and SAFEHOUSE_READ_LIMIT, since a read command's argv takes no params; a tool older than paging ignores both and prints every item with next_cursor null, which is still a whole walk. Both keys are optional: without a cursor the read starts at the first item, and without a limit the module picks. Whatever the limit, a page stops at attention.schema.json's page_max_bytes. A reader ignores a key it does not know and passes it on.",
+  "type": "object",
+  "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+  "properties": {
+    "cursor": {
+      "type": "string",
+      "pattern": "^[!#-\\[\\]-~]{1,200}$",
+      "description": "A next_cursor the module gave, unchanged: attention.schema.json's cursor"
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000,
+      "description": "The most items the reader wants on the page; the page may hold fewer"
+    }
+  }
+}

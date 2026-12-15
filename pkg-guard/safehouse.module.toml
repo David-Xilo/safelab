@@ -1,0 +1,47 @@
+# safehouse module manifest (contract 0.1). Every argv names the program by its absolute
+# path, `~/.local/bin/pkg-guard`, which a gateway expands on load.
+contract_version = "0.1"
+name = "pkg-guard"
+code = "PKG"
+version = "0.4.0"
+kind = "batch"
+language = "lean"
+description = "Known-malicious npm, PyPI and crates.io packages, checked before they are installed"
+status_command = ["~/.local/bin/pkg-guard", "status", "--json"]
+console_route = "/pkg"
+ocsf_classes = [2004]
+
+# findings holds each install attempt as recorded, so it is no MCP tool: only described
+# reads are (contract "MCP"), and a tool's result may reach a model off the host.
+[read_commands]
+findings = ["~/.local/bin/pkg-guard", "list", "--json"]
+
+# The findings as the contract's attention items, for the hub.
+[read_commands.attention]
+argv = ["~/.local/bin/pkg-guard", "attention", "--json"]
+description = "pkg-guard's findings: each install of a known-malicious npm, PyPI or crates.io package that it stopped or only observed, once, newest first, as attention items with severity, status (open or accepted), first and latest attempt, count, the package (ecosystem/name, with @version whenever the requested version matched, by a listed version or a range) and an observed install's process.uid; then each package version that is known-malicious or has a CVE on CISA's exploited list, pinned in a project lockfile or found on the host (the running kernel and the dpkg packages, Go binaries, uv tools, global npm packages), with the package in full in its title (ecosystem/name@version) and never a path. Never the command. Use it to see which malicious or exploited packages are being installed or used and what is still open."
+
+# Commands (contract "Commands"): the gateway runs them as declared and records that they
+# passed. accept adds an update event with status Suppressed and the reason; reopen adds
+# one with status New. Neither changes the index or what the shims block.
+[commands.accept]
+tier = "confirm"
+description = "Mark the finding as reviewed, with a reason"
+argv = ["~/.local/bin/pkg-guard", "accept", "--reason", "{reason}", "{uid}"]
+inverse = "reopen"
+
+[commands.accept.params.uid]
+pattern = "^pkg-[0-9a-f]{32}$"
+
+[commands.accept.params.reason]
+# One line of printable text that cannot be read as an option.
+pattern = '^[^-\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,199}$'
+description = "Why the finding is accepted"
+
+[commands.reopen]
+tier = "safe"
+description = "Open the finding again"
+argv = ["~/.local/bin/pkg-guard", "reopen", "{uid}"]
+
+[commands.reopen.params.uid]
+pattern = "^pkg-[0-9a-f]{32}$"

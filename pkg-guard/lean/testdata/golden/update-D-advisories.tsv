@@ -1,0 +1,2 @@
+go/github.com/pkg-guard/test-adv	GO-2099-0001	{"all":true,"advisory":{"severity":"high"}}
+npm/pkg-guard-test-adv	GHSA-2099-aaaa-bbbb	{"all":true,"advisory":{"aliases":["CVE-2099-0001"],"severity":"low"}}

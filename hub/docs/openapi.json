@@ -1,0 +1,2398 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "safehouse-hub",
+    "description": "Incidents, the alert evaluation and the weekly digest across the safehouse modules: the safehouse contract endpoints.",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/attention": {
+      "get": {
+        "operationId": "attention",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A `next_cursor` from an earlier page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many items, 1 to 500; 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/digests": {
+      "get": {
+        "operationId": "digests",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DigestList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/digests/latest": {
+      "get": {
+        "summary": "The latest weekly digest of the safehouse modules, for a week Monday to Sunday (local\ndates): incidents opened, resolved and open at High or above; per module new and\nclosed findings by severity, failed runs and seconds down; the gateway's seconds down;\nthe changes since the week before. A count the hub could not compute is null, and its\nmodule is in `unread`.\nUse it to answer what happened on this laptop in a week, then the modules' own reads.",
+        "operationId": "digest_latest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Digest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No digest yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/digests/{id}": {
+      "get": {
+        "operationId": "get_digest",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The week's Monday, `YYYY-MM-DD`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Digest"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such digest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evaluations": {
+      "get": {
+        "operationId": "evaluations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evaluations/latest": {
+      "get": {
+        "operationId": "evaluation_latest",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No evaluation kept yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/evaluations/{day}": {
+      "get": {
+        "operationId": "get_evaluation",
+        "parameters": [
+          {
+            "name": "day",
+            "in": "path",
+            "description": "The UTC day, `YYYY-MM-DD`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluation"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a day",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A day still to come",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "healthz",
+        "responses": {
+          "200": {
+            "description": "The store answers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store does not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/incidents": {
+      "get": {
+        "summary": "List the hub's incidents, most recently changed first: each with its title (counts,\nmodule codes, the anchor process's name), severity, status (1 New, 2 In Progress,\n4 Resolved), first and last seen, member count and modules. Use it to see what\nhappened across the safehouse modules in a period (`since`, `status=all`), then\n`hub.incident` for one incident's members.",
+        "operationId": "incidents",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "`open` (the default) or `all`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only incidents the hub changed at or after this UTC time.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A `next_cursor` from an earlier page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "At most this many items, 1 to 500; 100 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad parameter or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/incidents/{uid}": {
+      "get": {
+        "summary": "One incident: its members (each a module finding by `module` and `uid`, with its\nseverity, status, the reason it joined and the id it shares with the member it joined\nby) and its timeline of changes. Use it after `hub.incidents`; read a member's details\nfrom its own module.",
+        "operationId": "incident",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "description": "The incident's uid, `inc-` and 16 hex digits",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Incident"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such incident",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/incidents/{uid}/ack": {
+      "post": {
+        "summary": "Acknowledge: New to In Progress.",
+        "operationId": "ack",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decided"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer` with the write token, or no token loaded: nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The incident is resolved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/incidents/{uid}/reopen": {
+      "post": {
+        "summary": "Reopen a resolved incident: back to New.",
+        "operationId": "reopen",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decided"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer` with the write token, or no token loaded: nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The incident has no members and cannot be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/incidents/{uid}/resolve/{reason}": {
+      "post": {
+        "summary": "Resolve the incident, with a reason; `reopen` undoes it.",
+        "operationId": "resolve",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "in": "path",
+            "description": "One line, up to 200 characters, not starting with `-`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Decided"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A reason that is not one printable line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer` with the write token, or no token loaded: nothing changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The store is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "description": "Prometheus text",
+            "content": {
+              "text/plain; version=0.0.4": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/status": {
+      "get": {
+        "summary": "`counts.members` holds the module findings in the store.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DaemonStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization: Bearer <token>` with the write token, or no token loaded: every read but `/healthz` asks for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Cross-origin request or non-loopback Host header refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Action": {
+        "type": "string",
+        "description": "The one action the console offers on a finding of a kind: the module's\nbenign decision, or opening the finding's evidence first.",
+        "enum": [
+          "open",
+          "accept",
+          "allow",
+          "fp"
+        ]
+      },
+      "Ai": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "budget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Budget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AiMode"
+          },
+          "provider_state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "AiMode": {
+        "type": "string",
+        "enum": [
+          "jev",
+          "local",
+          "off"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "description": "Every 4xx and 5xx body.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "AttentionEntity": {
+        "type": "object",
+        "description": "What an attention item links to.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`finding` (`<module>/<uid>`, one per member), `process`, `session` (an agent\nsession) or `kernel_session`; for a rule over budget, `rule` (`<module>/<rule\nkey>`, labelled with the module); for a failure (plan D39), `module` (its name,\nthe hub's own for a part of the hub)."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AttentionItem": {
+        "type": "object",
+        "description": "An open incident, a rule over its daily budget, or a failure of the hub or a\nmodule, as the contract's attention item. A failure is uid `health-` and 16\nhex digits, there while it lasts, and has no decisions; it names no `action`, and its\n`module` entity is what the console links.",
+        "required": [
+          "uid",
+          "title",
+          "module",
+          "severity_id",
+          "status_id",
+          "first_seen",
+          "last_seen",
+          "count",
+          "next_step",
+          "entities"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionEntity"
+            }
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "meaning": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What a failure means, one sentence; on a failure's item only (plan D39)."
+          },
+          "module": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string",
+            "description": "What to do next, in the hub's fixed words: an incident's is its lead member's\nkind's (the most severe, the first seen on a tie); a rule over budget's one line; a\nfailure's its own (plan D39)."
+          },
+          "severity_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1 New or 2 In Progress."
+          },
+          "title": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
+      "AttentionPage": {
+        "type": "object",
+        "description": "A page of attention items.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionItem"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Budget": {
+        "type": "object",
+        "required": [
+          "unit",
+          "window"
+        ],
+        "properties": {
+          "cap": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "unit": {
+            "type": "string",
+            "description": "`calls`, `tokens` or `usd`."
+          },
+          "used": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "window": {
+            "type": "string",
+            "description": "`minute`, `day` or `run`."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BudgetName": {
+        "type": "string",
+        "description": "A daily budget a rule can go over. The document's word for it: the code keeps the words as\ntext, and this type gives them to the schema (plan D38).",
+        "enum": [
+          "high",
+          "medium",
+          "low_open"
+        ]
+      },
+      "Budgets": {
+        "type": "object",
+        "description": "The daily alert budgets and the incident-opening policy.",
+        "required": [
+          "high_a_day",
+          "medium_a_day",
+          "low_open",
+          "alone_precision",
+          "alone_labels"
+        ],
+        "properties": {
+          "alone_labels": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The labels (real or benign) that precision needs, in the last 30 days.",
+            "minimum": 0
+          },
+          "alone_precision": {
+            "type": "number",
+            "format": "double",
+            "description": "The precision a rule needs for its Medium finding to open an incident alone."
+          },
+          "high_a_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "High-and-up findings a rule may put in the inbox a UTC day.",
+            "minimum": 0
+          },
+          "low_open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Low and Info findings of a rule's day that may stay open.",
+            "minimum": 0
+          },
+          "medium_a_day": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Medium findings a rule may put in the inbox a UTC day.",
+            "minimum": 0
+          }
+        }
+      },
+      "BySeverity": {
+        "type": "object",
+        "description": "Findings by OCSF severity: `unknown` holds 0 and none given, `other` 99.",
+        "required": [
+          "unknown",
+          "informational",
+          "low",
+          "medium",
+          "high",
+          "critical",
+          "fatal",
+          "other"
+        ],
+        "properties": {
+          "critical": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "fatal": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "high": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "informational": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "low": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "medium": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "other": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Changes": {
+        "type": "object",
+        "description": "This week's counts less the week before's; `null` when either is `null`.",
+        "required": [
+          "incidents_opened",
+          "incidents_resolved",
+          "incidents_open_high"
+        ],
+        "properties": {
+          "findings_closed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "findings_new": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "incidents_open_high": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incidents_opened": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "incidents_resolved": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DaemonState": {
+        "type": "string",
+        "enum": [
+          "starting",
+          "ok",
+          "degraded",
+          "down"
+        ]
+      },
+      "DaemonStatus": {
+        "type": "object",
+        "description": "`GET /status` of a daemon. Unknown values are null, never 0.",
+        "required": [
+          "contract_version",
+          "module",
+          "version",
+          "state",
+          "since",
+          "counts",
+          "store",
+          "ai"
+        ],
+        "properties": {
+          "ai": {
+            "$ref": "#/components/schemas/Ai"
+          },
+          "contract_version": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "coverage": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            },
+            "description": "What the daemon can see of its input; [`DaemonStatus::coverage_error`] checks it."
+          },
+          "drops": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_event_time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "module": {
+            "type": "string"
+          },
+          "queue_depth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "since": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/DaemonState"
+          },
+          "store": {
+            "$ref": "#/components/schemas/StoreStatus"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Decided": {
+        "type": "object",
+        "description": "A decision's outcome: the incident's status after it.",
+        "required": [
+          "uid",
+          "status_id"
+        ],
+        "properties": {
+          "status_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "1 New, 2 In Progress, 4 Resolved."
+          },
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
+      "Digest": {
+        "type": "object",
+        "description": "One week's digest (design, \"Weekly digest\").",
+        "required": [
+          "id",
+          "week",
+          "generated_at",
+          "incidents",
+          "findings",
+          "gateway_down_seconds",
+          "modules",
+          "unread",
+          "rules_over_budget",
+          "writes_refused"
+        ],
+        "properties": {
+          "changes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Changes",
+                "description": "Against the week before's digest; `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_runs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Summed over the modules with a `runs` read; `null` when one could not be read."
+          },
+          "findings": {
+            "$ref": "#/components/schemas/Totals"
+          },
+          "gateway_down_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Whole seconds the gateway was unreachable in the week, while the hub ran."
+          },
+          "generated_at": {
+            "type": "string",
+            "description": "When the hub wrote it (UTC); one written late keeps its week."
+          },
+          "id": {
+            "type": "string",
+            "description": "The week's Monday, `YYYY-MM-DD`."
+          },
+          "incidents": {
+            "$ref": "#/components/schemas/IncidentCounts"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleWeek"
+            }
+          },
+          "rules_over_budget": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleWeek"
+            },
+            "description": "Each alert rule over budget on a day of the week, from the evaluations kept."
+          },
+          "unread": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The modules a count could not be computed for."
+          },
+          "week": {
+            "$ref": "#/components/schemas/WeekDates"
+          },
+          "writes_refused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Write requests refused in the week without a valid write token; older stored digests may omit this field."
+          }
+        }
+      },
+      "DigestList": {
+        "type": "object",
+        "description": "Every digest kept, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DigestRef"
+            }
+          }
+        }
+      },
+      "DigestRef": {
+        "type": "object",
+        "description": "A digest in `GET /digests`.",
+        "required": [
+          "id",
+          "week",
+          "generated_at"
+        ],
+        "properties": {
+          "generated_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "week": {
+            "$ref": "#/components/schemas/WeekDates"
+          }
+        }
+      },
+      "Evaluation": {
+        "type": "object",
+        "description": "One UTC day's evaluation.",
+        "required": [
+          "day",
+          "generated_at",
+          "kept",
+          "budgets",
+          "rules",
+          "over_budget",
+          "unrated",
+          "label_these"
+        ],
+        "properties": {
+          "budgets": {
+            "$ref": "#/components/schemas/Budgets"
+          },
+          "day": {
+            "type": "string",
+            "description": "`YYYY-MM-DD`, UTC."
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "kept": {
+            "type": "boolean",
+            "description": "Whether this is the record the daemon kept after the day closed; `false` for one\ncomputed when asked."
+          },
+          "label_these": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToLabel"
+            }
+          },
+          "over_budget": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many rules went over a budget.",
+            "minimum": 0
+          },
+          "replay": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Replay",
+                "description": "The weekly replay's newest run at the day's end and its four cases (root row 67), while\nthe replay is on: from its first marked finding, until four weeks pass without one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleDay"
+            },
+            "description": "Each rule that raised a finding or opened an incident that day."
+          },
+          "unrated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings the hub first read that day that name no rule: counted, not judged.",
+            "minimum": 0
+          }
+        }
+      },
+      "EvaluationList": {
+        "type": "object",
+        "description": "The days kept, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EvaluationRef"
+            }
+          }
+        }
+      },
+      "EvaluationRef": {
+        "type": "object",
+        "required": [
+          "day",
+          "generated_at",
+          "over_budget"
+        ],
+        "properties": {
+          "day": {
+            "type": "string"
+          },
+          "generated_at": {
+            "type": "string"
+          },
+          "over_budget": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "Findings": {
+        "type": "object",
+        "description": "A module's findings in the week.",
+        "required": [
+          "new",
+          "closed"
+        ],
+        "properties": {
+          "closed": {
+            "$ref": "#/components/schemas/BySeverity",
+            "description": "Left New and In Progress in the week."
+          },
+          "new": {
+            "$ref": "#/components/schemas/BySeverity",
+            "description": "First read by the hub in the week."
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "description": "`GET /healthz`: `ok` while the store answers, `down` otherwise.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "coverage": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            },
+            "description": "The last pass's age, `last_pass_age`, the same signal as `/status`'s: a reader with no\ntoken takes it here. The Lean daemon's only."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/HealthState"
+          }
+        }
+      },
+      "HealthState": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "down"
+        ]
+      },
+      "Incident": {
+        "type": "object",
+        "description": "One incident with its members and timeline.",
+        "required": [
+          "uid",
+          "title",
+          "severity_id",
+          "status_id",
+          "first_seen",
+          "last_seen",
+          "count",
+          "opened_at",
+          "changed_at",
+          "next_step",
+          "members",
+          "timeline"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberLink"
+            }
+          },
+          "next_step": {
+            "type": "string",
+            "description": "What to do next: the lead member's kind's, as on its Attention item."
+          },
+          "opened_at": {
+            "type": "string"
+          },
+          "severity_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "status_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "timeline": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineEntry"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
+      "IncidentCounts": {
+        "type": "object",
+        "required": [
+          "opened",
+          "resolved",
+          "open_high"
+        ],
+        "properties": {
+          "open_high": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Incidents open at High (4) and above when the digest was written."
+          },
+          "opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Incidents the hub opened in the week."
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Incidents resolved in the week, either manually or because every member closed."
+          }
+        }
+      },
+      "IncidentPage": {
+        "type": "object",
+        "description": "A page of incidents.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IncidentSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "IncidentSummary": {
+        "type": "object",
+        "description": "One incident in a page.",
+        "required": [
+          "uid",
+          "title",
+          "severity_id",
+          "status_id",
+          "first_seen",
+          "last_seen",
+          "count",
+          "modules",
+          "opened_at",
+          "changed_at"
+        ],
+        "properties": {
+          "changed_at": {
+            "type": "string",
+            "description": "When the hub last changed it."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many members it holds."
+          },
+          "first_seen": {
+            "type": "string",
+            "description": "The earliest member's `first_seen`, the latest member's `last_seen`."
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The members' modules, in the order they joined."
+          },
+          "opened_at": {
+            "type": "string"
+          },
+          "severity_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The highest member severity (OCSF)."
+          },
+          "status_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "OCSF Incident Finding: 1 New, 2 In Progress, 4 Resolved."
+          },
+          "title": {
+            "type": "string",
+            "description": "Built in code from counts, module codes and the anchor's process name; never from\na member's title."
+          },
+          "uid": {
+            "type": "string",
+            "description": "`inc-` and 16 hex digits."
+          }
+        }
+      },
+      "MemberKind": {
+        "type": "object",
+        "description": "A member's kind, in the hub's own words (`hub/Hub/Kinds.lean`, plan D17): never the\nmodule's text.",
+        "required": [
+          "code",
+          "headline",
+          "meaning"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "`<module>.<kind>`; a member of no known kind reads as its module's general kind\n(`pkg.other`, or `other` for a module the hub has no words for)."
+          },
+          "headline": {
+            "type": "string",
+            "description": "A short title for the kind, to group the members under."
+          },
+          "meaning": {
+            "type": "string",
+            "description": "What a finding of this kind means, one sentence."
+          }
+        }
+      },
+      "MemberLink": {
+        "type": "object",
+        "description": "One member: a module's finding, by its id in that module.",
+        "required": [
+          "module",
+          "uid",
+          "status_id",
+          "first_seen",
+          "last_seen",
+          "reason",
+          "kind",
+          "next_step"
+        ],
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Action",
+                "description": "The one action the console offers for the kind: `open` its evidence, or the\nmodule's `accept`, `allow` or `fp`; `null` where none is named."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MemberKind"
+          },
+          "last_seen": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string",
+            "description": "What to do next, in the kind's fixed words."
+          },
+          "reason": {
+            "type": "string",
+            "description": "`opened`, `process`, `session`, `event` or `time`."
+          },
+          "severity_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` for an unranked (\"review\") finding."
+          },
+          "shared": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SharedId",
+                "description": "`null` for the member that opened the incident."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The module's own status (OCSF Detection Finding)."
+          },
+          "uid": {
+            "type": "string",
+            "description": "The uid exactly as the module's read gives it."
+          }
+        }
+      },
+      "ModuleWeek": {
+        "type": "object",
+        "description": "One module's week. A count the module does not have (no findings, no `runs` read) is\nleft out; one the hub could not compute is `null`, and the module is in `unread`.",
+        "required": [
+          "module",
+          "code",
+          "down_seconds"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The manifest's code in lower case."
+          },
+          "down_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Whole seconds the gateway listed it down in the week, while the hub ran."
+          },
+          "failed_runs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Runs that failed and finished in the week."
+          },
+          "findings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Findings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "module": {
+            "type": "string"
+          }
+        }
+      },
+      "ProviderState": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "degraded",
+          "down",
+          "unused"
+        ]
+      },
+      "Replay": {
+        "type": "object",
+        "description": "A run of the weekly replay and its cases, `unit`, `fetch`, `install` and `secret`.",
+        "required": [
+          "fired",
+          "missed",
+          "others"
+        ],
+        "properties": {
+          "fired": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The cases a finding with the run's marker arrived for."
+          },
+          "missed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The cases with no such finding 35 minutes after the run."
+          },
+          "others": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayRun"
+            },
+            "description": "The other runs whose 35 minutes ended in the evaluation's day, oldest first: a run is\njudged in that day whatever run came after it. Empty in a week of one run."
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run's start as its marker gives it, `YYYYMMDDTHHMMSSZ`, UTC: the newest run in the 8\nUTC days through the evaluation's day, for a day that ended one at least 35 minutes old\nas it ended. `null` when they hold none, and then all four cases are missed."
+          }
+        }
+      },
+      "ReplayRun": {
+        "type": "object",
+        "description": "Another run of the weekly replay judged in the evaluation's day, and its cases.",
+        "required": [
+          "run",
+          "fired",
+          "missed"
+        ],
+        "properties": {
+          "fired": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The cases a finding with the run's marker arrived for."
+          },
+          "missed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The cases with no such finding 35 minutes after the run."
+          },
+          "run": {
+            "type": "string",
+            "description": "The run's start as its marker gives it, `YYYYMMDDTHHMMSSZ`, UTC."
+          }
+        }
+      },
+      "RuleDay": {
+        "type": "object",
+        "description": "One rule's day.",
+        "required": [
+          "module",
+          "rule",
+          "raised",
+          "routine",
+          "test",
+          "high",
+          "medium",
+          "low_open",
+          "incidents_opened",
+          "real",
+          "benign",
+          "opens_alone",
+          "over"
+        ],
+        "properties": {
+          "benign": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "high": {
+            "type": "integer",
+            "format": "int64",
+            "description": "In the inbox (neither routine nor test): High to Fatal, and Medium.",
+            "minimum": 0
+          },
+          "incidents_opened": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Incidents this rule's finding opened that day.",
+            "minimum": 0
+          },
+          "low_open": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Low and Info in the inbox still open.",
+            "minimum": 0
+          },
+          "medium": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "module": {
+            "type": "string"
+          },
+          "opens_alone": {
+            "type": "boolean",
+            "description": "Whether a Medium finding of this rule may open an incident alone."
+          },
+          "over": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BudgetName"
+            },
+            "description": "The budgets it went over: `high`, `medium`, `low_open`."
+          },
+          "precision": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "`real / (real + benign)`; `null` with no label."
+          },
+          "raised": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Findings the hub first read that day.",
+            "minimum": 0
+          },
+          "real": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The rule's labels over the 30 days to the day's end.",
+            "minimum": 0
+          },
+          "recall": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Fixtures firing over fixtures; `null`: no module reports its fixture runs yet."
+          },
+          "routine": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Of those, closed by code at creation, and raised by an acceptance script.",
+            "minimum": 0
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule key."
+          },
+          "test": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "RuleWeek": {
+        "type": "object",
+        "description": "One alert rule over budget in the week.",
+        "required": [
+          "module",
+          "rule",
+          "days",
+          "budgets"
+        ],
+        "properties": {
+          "budgets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BudgetName"
+            },
+            "description": "Every budget it went over: `high`, `medium`, `low_open`."
+          },
+          "days": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The days it went over a budget.",
+            "minimum": 0
+          },
+          "module": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string",
+            "description": "The rule key."
+          }
+        }
+      },
+      "SharedId": {
+        "type": "object",
+        "description": "The id a member shares with the member it joined by.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`process` or `kernel_session` (an anchor), `session`, `event`, or `finding` (for\n`time`, the incident's opening member, `<module>/<uid>`; a link made before\nHUB-1.31 names the member it followed)."
+          }
+        }
+      },
+      "Signal": {
+        "type": "object",
+        "description": "One coverage signal. `limit` is the highest healthy value: a signal where a low value\nis bad is reported as its complement (the share of launches without argv, not with\nit). `value` is `None` when it is not known, and is then never over the limit.",
+        "required": [
+          "name",
+          "limit",
+          "unit"
+        ],
+        "properties": {
+          "limit": {
+            "type": "number",
+            "format": "double"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fixed per signal, unique in the list: `^[a-z][a-z0-9_]{0,63}$`."
+          },
+          "unit": {
+            "$ref": "#/components/schemas/SignalUnit"
+          },
+          "value": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SignalUnit": {
+        "type": "string",
+        "enum": [
+          "count",
+          "per_minute",
+          "ratio",
+          "seconds"
+        ]
+      },
+      "StoreStatus": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "events": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "TimelineEntry": {
+        "type": "object",
+        "description": "One change to the incident.",
+        "required": [
+          "time",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`opened`, `joined`, `linked`, `left`, `closed` (a member whose module left the\ngateway's registry, reason `module left`), `acknowledged`, `resolved` or\n`reopened`."
+          },
+          "member": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The member it concerns, `<module>/<uid>`."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A member's link reason, `module left` for `closed`, or the resolve reason for\n`resolved`."
+          },
+          "time": {
+            "type": "string"
+          }
+        }
+      },
+      "ToLabel": {
+        "type": "object",
+        "description": "An unlabelled finding to label, `<module>/<uid>` as the hub names members.",
+        "required": [
+          "module",
+          "rule",
+          "finding"
+        ],
+        "properties": {
+          "finding": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        }
+      },
+      "Totals": {
+        "type": "object",
+        "description": "Sums over the modules; `null` when one of them is `null`.",
+        "properties": {
+          "closed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "new": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "WeekDates": {
+        "type": "object",
+        "description": "A digest's week as its readers take it: two local dates and the offset at its start.",
+        "required": [
+          "start",
+          "end",
+          "utc_offset"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "description": "Sunday."
+          },
+          "start": {
+            "type": "string",
+            "description": "Monday, `YYYY-MM-DD`."
+          },
+          "utc_offset": {
+            "type": "string",
+            "description": "The UTC offset at Monday 00:00, `+hh:mm`."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Shared write token (~/.config/safehouse/write.token), required on every route except /healthz."
+      }
+    }
+  }
+}

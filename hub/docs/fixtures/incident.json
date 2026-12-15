@@ -1,0 +1,201 @@
+{
+  "changed_at": "2099-01-02T12:10:00Z",
+  "count": 7,
+  "first_seen": "2099-01-02T10:00:00Z",
+  "last_seen": "2099-01-02T12:07:00Z",
+  "members": [
+    {
+      "action": "accept",
+      "first_seen": "2099-01-02T12:00:00Z",
+      "kind": {
+        "code": "persist.access",
+        "headline": "Login or admin access changed",
+        "meaning": "Attackers add themselves a way back in or a way to become admin."
+      },
+      "last_seen": "2099-01-02T12:00:00Z",
+      "module": "persist-watch",
+      "next_step": "Accept it if you made the change; otherwise investigate.",
+      "reason": "opened",
+      "severity_id": 4,
+      "shared": null,
+      "status_id": 1,
+      "uid": "per-000000000000000000000000000000d0"
+    },
+    {
+      "action": "open",
+      "first_seen": "2099-01-02T12:00:30Z",
+      "kind": {
+        "code": "sniff.download-run",
+        "headline": "Program ran a downloaded script",
+        "meaning": "Scripts fetched and run in one step are a common way malware gets in."
+      },
+      "last_seen": "2099-01-02T12:04:00Z",
+      "module": "traffic-sniffer",
+      "next_step": "Open the evidence; resolve it if you ran it, otherwise investigate.",
+      "reason": "process",
+      "severity_id": 4,
+      "shared": {
+        "id": "0b6f2d8e-0000-5000-8000-0000000000b0",
+        "kind": "process"
+      },
+      "status_id": 2,
+      "uid": "01998a6e-5000-7c3b-9d1e-0000000000f1"
+    },
+    {
+      "action": "open",
+      "first_seen": "2099-01-02T12:01:00Z",
+      "kind": {
+        "code": "pkg.installed",
+        "headline": "Malicious package installed",
+        "meaning": "Its install step may already have run malware on this machine."
+      },
+      "last_seen": "2099-01-02T12:01:00Z",
+      "module": "pkg-guard",
+      "next_step": "Open the evidence, then remove the package and investigate what it ran.",
+      "reason": "process",
+      "severity_id": 5,
+      "shared": {
+        "id": "4100",
+        "kind": "kernel_session"
+      },
+      "status_id": 1,
+      "uid": "pkg-000000000000000000000000000000c1"
+    },
+    {
+      "action": "open",
+      "first_seen": "2099-01-02T12:02:00Z",
+      "kind": {
+        "code": "sniff.download-run",
+        "headline": "Program ran a downloaded script",
+        "meaning": "Scripts fetched and run in one step are a common way malware gets in."
+      },
+      "last_seen": "2099-01-02T12:02:00Z",
+      "module": "traffic-sniffer",
+      "next_step": "Open the evidence; resolve it if you ran it, otherwise investigate.",
+      "reason": "process",
+      "severity_id": 3,
+      "shared": {
+        "id": "4100",
+        "kind": "kernel_session"
+      },
+      "status_id": 1,
+      "uid": "01998a6e-5000-7c3b-9d1e-0000000000f4"
+    },
+    {
+      "action": "accept",
+      "first_seen": "2099-01-02T12:05:00Z",
+      "kind": {
+        "code": "persist.autostart",
+        "headline": "Program set to start on its own",
+        "meaning": "Malware does this to keep running after a restart."
+      },
+      "last_seen": "2099-01-02T12:05:00Z",
+      "module": "persist-watch",
+      "next_step": "Accept it if you or an install you ran made the change; otherwise investigate.",
+      "reason": "process",
+      "severity_id": 3,
+      "shared": {
+        "id": "4100",
+        "kind": "kernel_session"
+      },
+      "status_id": 1,
+      "uid": "per-000000000000000000000000000000d1"
+    },
+    {
+      "action": "allow",
+      "first_seen": "2099-01-02T12:07:00Z",
+      "kind": {
+        "code": "secret.file",
+        "headline": "Secret in a file",
+        "meaning": "Any program that reads the file can use it."
+      },
+      "last_seen": "2099-01-02T12:07:00Z",
+      "module": "secret-hygiene",
+      "next_step": "Move it into the secrets file or revoke it; allow it only if it is no risk, such as a test key.",
+      "reason": "time",
+      "severity_id": null,
+      "shared": {
+        "id": "persist-watch/per-000000000000000000000000000000d0",
+        "kind": "finding"
+      },
+      "status_id": 1,
+      "uid": "sec-000000000000000000000000000000e1"
+    },
+    {
+      "action": "open",
+      "first_seen": "2099-01-02T10:00:00Z",
+      "kind": {
+        "code": "pkg.unpinned",
+        "headline": "Risky package installed without a version",
+        "meaning": "Without a fixed version the install can pick a malicious one."
+      },
+      "last_seen": "2099-01-02T12:02:00.5Z",
+      "module": "pkg-guard",
+      "next_step": "Open the evidence and pin a safe version, then accept.",
+      "reason": "time",
+      "severity_id": 3,
+      "shared": {
+        "id": "persist-watch/per-000000000000000000000000000000d0",
+        "kind": "finding"
+      },
+      "status_id": 1,
+      "uid": "pkg-000000000000000000000000000000c2"
+    }
+  ],
+  "next_step": "Open the evidence, then remove the package and investigate what it ran.",
+  "opened_at": "2099-01-02T12:10:00Z",
+  "severity_id": 5,
+  "status_id": 1,
+  "timeline": [
+    {
+      "kind": "opened",
+      "member": "persist-watch/per-000000000000000000000000000000d0",
+      "reason": "opened",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "traffic-sniffer/01998a6e-5000-7c3b-9d1e-0000000000f1",
+      "reason": "process",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "pkg-guard/pkg-000000000000000000000000000000c1",
+      "reason": "time",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "traffic-sniffer/01998a6e-5000-7c3b-9d1e-0000000000f4",
+      "reason": "process",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "persist-watch/per-000000000000000000000000000000d1",
+      "reason": "process",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "secret-hygiene/sec-000000000000000000000000000000e1",
+      "reason": "time",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "joined",
+      "member": "pkg-guard/pkg-000000000000000000000000000000c2",
+      "reason": "time",
+      "time": "2099-01-02T12:10:00Z"
+    },
+    {
+      "kind": "linked",
+      "member": "pkg-guard/pkg-000000000000000000000000000000c1",
+      "reason": "process",
+      "time": "2099-01-02T12:10:00Z"
+    }
+  ],
+  "title": "7 findings, per sniff pkg sec, under zsh",
+  "uid": "inc-0000000000000001"
+}

@@ -1,0 +1,60 @@
+{
+  "items": [
+    {
+      "count": 7,
+      "entities": [
+        {
+          "id": "persist-watch/per-000000000000000000000000000000d0",
+          "kind": "finding"
+        },
+        {
+          "id": "traffic-sniffer/01998a6e-5000-7c3b-9d1e-0000000000f1",
+          "kind": "finding"
+        },
+        {
+          "id": "pkg-guard/pkg-000000000000000000000000000000c1",
+          "kind": "finding"
+        },
+        {
+          "id": "traffic-sniffer/01998a6e-5000-7c3b-9d1e-0000000000f4",
+          "kind": "finding"
+        },
+        {
+          "id": "persist-watch/per-000000000000000000000000000000d1",
+          "kind": "finding"
+        },
+        {
+          "id": "secret-hygiene/sec-000000000000000000000000000000e1",
+          "kind": "finding"
+        },
+        {
+          "id": "pkg-guard/pkg-000000000000000000000000000000c2",
+          "kind": "finding"
+        },
+        {
+          "id": "0b6f2d8e-0000-5000-8000-0000000000b0",
+          "kind": "process",
+          "label": "claude"
+        },
+        {
+          "id": "0b6f2d8e-0000-5000-8000-0000000000a0",
+          "kind": "process",
+          "label": "zsh"
+        },
+        {
+          "id": "4100",
+          "kind": "kernel_session"
+        }
+      ],
+      "first_seen": "2099-01-02T10:00:00Z",
+      "last_seen": "2099-01-02T12:07:00Z",
+      "module": "safehouse-hub",
+      "next_step": "Open the evidence, then remove the package and investigate what it ran.",
+      "severity_id": 5,
+      "status_id": 1,
+      "title": "7 findings, per sniff pkg sec, under zsh",
+      "uid": "inc-0000000000000001"
+    }
+  ],
+  "next_cursor": null
+}

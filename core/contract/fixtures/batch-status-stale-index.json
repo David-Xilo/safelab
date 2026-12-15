@@ -1,0 +1,19 @@
+{
+  "contract_version": "0.1",
+  "module": "pkg-guard",
+  "version": "0.2.0",
+  "state": "degraded",
+  "reason": "index_age",
+  "last_run": {
+    "id": "2099-01-09T06-00-00Z",
+    "started": "2099-01-09T06:00:00Z",
+    "finished": "2099-01-09T06:00:03Z",
+    "outcome": "succeeded",
+    "cost_usd": null,
+    "record": "runs/2099-01-09T06-00-00Z.json"
+  },
+  "waiting": [],
+  "coverage": [
+    { "name": "index_age", "value": 691200, "limit": 604800, "unit": "seconds" }
+  ]
+}

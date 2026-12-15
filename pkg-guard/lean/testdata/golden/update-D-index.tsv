@@ -1,0 +1,16 @@
+crates.io/pkg-guard-test	MAL-2099-0201	{"all":true}
+go/github.com/pkg-guard/test	MAL-2099-0301	{"all":true}
+npm/pkg-guard-test-dup-a	MAL-2099-0007	{"ranges":[{"events":[{"introduced":"0","introduced":"1"}]}]}
+npm/pkg-guard-test-dup-b	MAL-2099-0007	{"all":true}
+npm/pkg-guard-test-empty	MAL-2099-0006	{"versions":["2"],"ranges":[]}
+npm/pkg-guard-test-no-events	MAL-2099-0007	{"all":true}
+npm/pkg-guard-test-null	MAL-2099-0006	{"all":true}
+npm/pkg-guard-test-null-event	MAL-2099-0007	{"ranges":[{"events":[{"introduced":"0","fixed":null}]}]}
+npm/pkg-guard-test-number-event	MAL-2099-0007	{"ranges":[{"events":[{"introduced":0}]}]}
+npm/pkg-guard-test-object	MAL-2099-0006	{"ranges":{"x":1}}
+npm/pkg-guard-test-ranges-null	MAL-2099-0006	{"versions":["3"],"ranges":null}
+npm/pkg-guard-test-string-range	MAL-2099-0007	{"ranges":["x"]}
+npm/pkg-guard-test-trailing	MAL-2099-0008	{"all":true}
+npm/pkg-guard-test-tricky	MAL-2099-0002	{"versions":["1.0.0"]}
+pypi/pkg-guard-test	MAL-2099-0101	{"all":true}
+pypi/pkg-guard-test-new	MAL-2099-0110	{"versions":["0.1"]}

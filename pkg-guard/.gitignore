@@ -1,0 +1,9 @@
+# env file
+.env
+
+# Editor/IDE
+.idea/
+.vscode/
+
+# Lake build output
+/lean/.lake/

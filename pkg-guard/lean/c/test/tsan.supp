@@ -1,0 +1,3 @@
+# glibc's tzset holds a lock of its own, which TSan does not see; libzip reaches it through
+# mktime when it reads a member's DOS time.
+race:tzset_internal

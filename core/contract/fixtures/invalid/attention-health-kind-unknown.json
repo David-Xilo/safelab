@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "uid": "health-0000000000000003",
+      "title": "example-guard has not been read for 2 hours",
+      "module": "safehouse-hub",
+      "severity_id": 3,
+      "status_id": 1,
+      "first_seen": "2099-01-02T10:00:00Z",
+      "last_seen": "2099-01-02T12:00:00Z",
+      "count": 24,
+      "next_step": "Check that the module runs and that the gateway lists it; the item goes once a read of it succeeds.",
+      "meaning": "The hub reads each module every pass; a module it cannot read sends no findings.",
+      "entities": [
+        {
+          "kind": "service",
+          "id": "example-guard"
+        }
+      ]
+    }
+  ],
+  "next_cursor": null
+}

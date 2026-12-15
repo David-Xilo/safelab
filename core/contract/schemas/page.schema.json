@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safehouse.local/contract/0.1/page.schema.json",
+  "title": "List page (any list endpoint)",
+  "description": "One page of a list. Pass next_cursor back as cursor until it is null. Items are the module's own shape, typed in its OpenAPI document. A reader ignores a key it does not know and passes it on.",
+  "type": "object",
+  "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+  "required": ["items", "next_cursor"],
+  "properties": {
+    "items": { "type": "array" },
+    "next_cursor": { "type": ["string", "null"], "pattern": "^[!#-\\[\\]-~]{1,200}$" },
+    "core_tag": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "The oldest safehouse-core tag whose schemas know every field this document uses" }
+  }
+}

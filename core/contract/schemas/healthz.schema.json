@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safehouse.local/contract/0.1/healthz.schema.json",
+  "title": "Health (GET /healthz)",
+  "description": "HTTP 200 with status ok when the module works; HTTP 503 with status down and a short reason otherwise. A reader ignores a key it does not know.",
+  "type": "object",
+  "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+  "required": ["status"],
+  "properties": {
+    "status": { "enum": ["ok", "down"] },
+    "reason": { "type": "string", "minLength": 1 }
+  },
+  "if": { "properties": { "status": { "const": "down" } } },
+  "then": { "required": ["status", "reason"] }
+}

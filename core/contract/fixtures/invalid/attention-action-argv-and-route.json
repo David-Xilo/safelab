@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "uid": "a",
+      "title": "t",
+      "module": "example-module",
+      "action": {
+        "command": "ack",
+        "argv": [
+          "x",
+          "{uid}"
+        ],
+        "route": {
+          "method": "POST",
+          "path": "/x/{uid}"
+        }
+      }
+    }
+  ],
+  "next_cursor": null
+}

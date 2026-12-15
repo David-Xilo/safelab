@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://safehouse.local/contract/0.1/attention.schema.json",
+  "title": "Attention items (an attention read command, or GET /attention)",
+  "description": "One page of things a module asks the user to look at, for the console's Attention view. Severity comes only from the module: without severity_id an item is 'review', unranked. A reader ignores a key it does not know and passes it on, so this schema refuses a wrong value in a known key and forbidden property names (__proto__, constructor, prototype, or control characters), and keeps any other unknown key. Reads are bounded by four constants, in $defs with the reason for each: page_max_bytes (1 MiB, so a page stays far under the gateway's 8 MiB read cap and a live 4.3 MB read fits in five pages), closed_item_days (30 days, the window of the per-rule counts, so a decision stays visible and undoable for as long as it is counted), log_cap_bytes (64 MiB, the size persist-watch already rotates at) and log_keep_files (4 rotated files, as persist-watch keeps). JSON Schema cannot measure a document or read a clock, so the core's code checks the first two and the core's test helper the last two.",
+  "type": "object",
+  "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+  "required": ["items", "next_cursor"],
+  "$defs": {
+    "page_max_bytes": {
+      "const": 1048576,
+      "description": "The most bytes one attention page may hold, 1 MiB, as encoded. The gateway refuses a read over 8 MiB, and past that the hub stops ingesting the module: a bound eight times under the cap leaves room for a page of long items, and a live read of 4.3 MB takes five pages"
+    },
+    "closed_item_days": {
+      "const": 30,
+      "description": "Days an item stays on the page after it reaches 3 Suppressed or 4 Resolved, counted from closed_at, else last_seen. 30 is the window of the per-rule counts: a decision stays visible and undoable for as long as it is counted. The item leaves only this read: the module's log and findings keep it"
+    },
+    "log_cap_bytes": {
+      "const": 67108864,
+      "description": "The most bytes the log file a module appends to may hold, 64 MiB. persist-watch rotates at this size; a module may set a lower cap, never a higher one. Not a field of this document: the attention read is what the log feeds, and the core's test helper holds the same number"
+    },
+    "log_keep_files": {
+      "const": 4,
+      "description": "Rotated files kept beside a log, so a log and its rotations hold about 320 MiB at most, plus the kept lines a compaction carries. persist-watch keeps 4; the facts a module must keep are carried forward, so an older file would add no fact, only history"
+    },
+    "cursor": {
+      "type": "string",
+      "pattern": "^[!#-\\[\\]-~]{1,200}$",
+      "description": "Opaque, bound to the module's own order: where the rest of the walk starts. Printable ASCII without spaces, double quotes or backslashes, 1 to 200 characters, so a reader can pass it back in a query or the environment unchanged; no captured data. A cursor the module did not give is a 400 (a failed read for a batch tool)"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[!#-\\[\\]-~]{1,200}$",
+      "description": "Printable ASCII without spaces, double quotes or backslashes, 1 to 200 characters, as finding.schema.json's rule key; no captured data"
+    },
+    "next_step": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$",
+      "description": "The same words as finding.schema.json's next_step: fixed per rule key or kind, no captured data"
+    },
+    "time": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$" },
+    "action": {
+      "type": "object",
+      "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+      "required": ["command"],
+      "description": "The command that answers this item. It names a command of the module's manifest and never carries what to run: the manifest holds the target, the tier and each param's pattern, and they win over anything here",
+      "properties": {
+        "command": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "A name in the module's manifest commands" },
+        "tier": { "enum": ["safe", "confirm", "typed", "cli"], "description": "The tier the manifest declares, for showing; a reader that runs the command takes it from the manifest" },
+        "params": {
+          "type": "object",
+          "description": "The values the module knows, by the manifest's param names; the user supplies any other declared param. The gateway checks each value against the manifest's pattern",
+          "maxProperties": 32,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$", "not": { "enum": ["__proto__", "constructor", "prototype"] } },
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" }
+        }
+      },
+      "not": { "anyOf": [{ "required": ["argv"] }, { "required": ["route"] }] }
+    },
+    "item": {
+      "type": "object",
+      "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+      "required": ["uid", "title", "module"],
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$", "description": "Stable within the module, e.g. the finding's finding_info.uid" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$", "description": "Short; no secrets or payloads" },
+        "module": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "The writing module's repository name" },
+        "rule": { "$ref": "#/$defs/key", "description": "The rule key: finding_info.analytic.uid of the item's finding" },
+        "kind": { "type": "string", "pattern": "^[a-z][a-z0-9._-]*$", "maxLength": 100, "description": "The fact's family, a word the readers look up, e.g. agent.download-run; open, like the rule key" },
+        "fact_key": { "$ref": "#/$defs/key", "description": "Names the fact the item is about, apart from any event uid: a repeated fact keeps one item, and a change of severity keeps the key. A hash when the fact's identity holds a path or other captured data" },
+        "severity_id": { "enum": [0, 1, 2, 3, 4, 5, 6, 99, null], "description": "OCSF severity_id" },
+        "status_id": { "enum": [1, 2, 3, 4], "description": "OCSF Detection Finding status_id: 1 New, 2 In progress, 3 Suppressed, 4 Resolved. The contract README maps each decision verb to one" },
+        "labels": {
+          "type": "array",
+          "maxItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*$" },
+          "description": "The item's label when it has one, the finding's metadata.labels: benign, real, routine, test or the module's own"
+        },
+        "action": { "$ref": "#/$defs/action" },
+        "first_seen": { "$ref": "#/$defs/time" },
+        "last_seen": { "$ref": "#/$defs/time" },
+        "closed_at": { "$ref": "#/$defs/time", "description": "When the item last reached 3 Suppressed or 4 Resolved, which closed_item_days counts from. Without it the days count from last_seen, and an item with neither stays on the page" },
+        "count": { "type": "integer", "minimum": 1 },
+        "next_step": { "$ref": "#/$defs/next_step", "description": "What to do next, in the module's fixed words (an incident's: its lead kind's)" },
+        "entities": {
+          "type": "array",
+          "description": "What the item concerns, when the module knows it, for links in the console and for linking items",
+          "items": {
+            "type": "object",
+            "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+            "required": ["kind", "id"],
+            "properties": {
+              "kind": { "enum": ["process", "event", "session", "kernel_session", "finding", "file", "package", "host", "rule", "module"], "description": "process (process.uid), event (metadata.uid), session (an agent session), kernel_session (process.session.uid), finding (<module>/<uid>), file, package, host, rule (a rule key), module (a module's repository name, as an item's module). Closed: a reader branches on it" },
+              "id": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+              "label": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" }
+            },
+            "allOf": [
+              {
+                "if": { "properties": { "kind": { "const": "finding" } } },
+                "then": { "properties": { "id": { "pattern": "^[a-z][a-z0-9-]*/.+$" } } }
+              },
+              {
+                "if": { "properties": { "kind": { "const": "module" } } },
+                "then": { "properties": { "id": { "pattern": "^[a-z][a-z0-9-]*$" } } }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "properties": {
+    "items": { "type": "array", "items": { "$ref": "#/$defs/item" } },
+    "next_cursor": {
+      "anyOf": [{ "$ref": "#/$defs/cursor" }, { "type": "null" }],
+      "description": "Where the next page starts, null only on the last page. A reader counts an item as gone only after a walk that reached null, never from one page"
+    },
+    "core_tag": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "The oldest safehouse-core tag whose schemas know every field this document uses" }
+  }
+}

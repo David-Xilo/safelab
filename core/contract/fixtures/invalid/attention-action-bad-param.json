@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "uid": "a",
+      "title": "t",
+      "module": "example-module",
+      "action": {
+        "command": "ack",
+        "params": {
+          "uid": 7
+        }
+      }
+    }
+  ],
+  "next_cursor": null
+}

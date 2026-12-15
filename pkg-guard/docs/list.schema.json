@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/David-Xilo/safelab/pkg-guard/docs/list.schema.json",
+  "title": "pkg-guard list --json",
+  "description": "Installs the shims blocked or historical observed installs, one record per finding uid (package, requested version and MAL records), for read_commands.findings. pkg-guard accept and reopen change a record's status with an update event; a new attempt opens an accepted record again. No command line is kept.",
+  "type": "object",
+  "required": ["contract_version", "module", "version", "findings"],
+  "additionalProperties": false,
+  "$defs": {
+    "utc": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$" }
+  },
+  "properties": {
+    "contract_version": { "const": "0.1" },
+    "module": { "const": "pkg-guard" },
+    "version": { "type": "string", "minLength": 1 },
+    "skipped_lines": { "type": "integer", "minimum": 1, "description": "Lines of events.jsonl that did not parse and were left out; absent when none. The findings may be incomplete" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["uid", "status_id", "severity_id", "title", "ecosystem", "name", "requested", "match", "mal_ids", "tool", "command", "action", "count", "first_seen", "last_seen"],
+        "additionalProperties": false,
+        "properties": {
+          "uid": { "type": "string", "pattern": "^pkg-[0-9a-f]{32}$", "description": "finding_info.uid of the Detection Finding events" },
+          "status_id": { "enum": [1, 3], "description": "OCSF status_id of the latest event: 1 (New) open, 3 (Suppressed) accepted via pkg-guard accept" },
+          "comment": { "type": "string", "minLength": 1, "description": "The reason given to pkg-guard accept; absent when none or when the record is open" },
+          "rule": { "type": "string", "pattern": "^[!#-\\[\\]-~]{1,200}$", "description": "Rule key of the finding (finding_info.analytic.uid, else derived from finding_info.types)" },
+          "label": { "enum": ["benign", "real", "routine", "test"], "description": "Label of the finding's newest event; absent when unlabelled" },
+          "severity_id": { "enum": [3, 4, 5], "description": "OCSF severity_id of the latest attempt: 4 (High) a blocked install, 5 (Critical) an observed install (it ran), 3 (Medium) either one without a pinned version (match unpinned)" },
+          "title": { "type": "string", "minLength": 1, "description": "finding_info.title of the latest event" },
+          "ecosystem": { "enum": ["npm", "pypi", "crates.io"] },
+          "name": { "type": "string", "minLength": 1 },
+          "requested": { "type": "string", "description": "The version text given on the command line; empty when none" },
+          "match": { "enum": ["all", "version", "unpinned"], "description": "all: every version is malicious; version: the pinned version is affected; unpinned: some versions are, and none was pinned" },
+          "mal_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^MAL-" } },
+          "tool": { "enum": ["npm", "pip", "pip3", "uv", "cargo"], "description": "The tool of the latest attempt" },
+          "command": { "type": "string", "minLength": 1, "description": "The install subcommand of the latest attempt" },
+          "action": { "enum": ["blocked", "observed"], "description": "blocked: a shim stopped the install before it ran; observed: pkg-guard watch found it in the sniffer's exec events after it ran" },
+          "process_uid": { "type": "string", "minLength": 1, "description": "observed: traffic-sniffer's process.uid of the installing process" },
+          "count": { "type": "integer", "minimum": 1 },
+          "first_seen": { "$ref": "#/$defs/utc" },
+          "last_seen": { "$ref": "#/$defs/utc" }
+        }
+      }
+    }
+  }
+}

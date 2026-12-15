@@ -1,0 +1,6 @@
+name = "hublink"
+version = "0.1.0"
+defaultTargets = ["Link"]
+
+[[lean_lib]]
+name = "Link"

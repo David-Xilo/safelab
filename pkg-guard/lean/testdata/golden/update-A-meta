@@ -1,0 +1,33 @@
+format 2
+entries 15
+records 7
+keys 15
+withdrawn_skipped 1
+advisories {"entries":3,"keys":3,"records":2}
+kev.url "$FAKE/kev/catalogue.json"
+kev.cves 2
+kev.file {"etag":"\"kev/catalogue.json-145-15931008818718055056\""}
+sources.npm.url "$FAKE/npm/all.zip"
+sources.npm.zip {"etag":"\"npm/all.zip-4538-10642604961767562467\""}
+sources.npm.changes {}
+sources.npm.cursor "2099-01-01T01:00:00.5+01:00"
+sources.npm.records 4
+sources.npm.licence "OSV MAL records from ossf/malicious-packages, Apache-2.0"
+sources.PyPI.url "$FAKE/PyPI/all.zip"
+sources.PyPI.zip {"etag":"\"PyPI/all.zip-323-9822954567609559288\""}
+sources.PyPI.changes {}
+sources.PyPI.cursor "2099-01-01T00:00:00Z"
+sources.PyPI.records 1
+sources.PyPI.licence "OSV MAL records from ossf/malicious-packages, Apache-2.0"
+sources.crates.io.url "$FAKE/crates.io/all.zip"
+sources.crates.io.zip {"etag":"\"crates.io/all.zip-327-9741100870065394052\""}
+sources.crates.io.changes {}
+sources.crates.io.cursor "2099-01-01T00:00:00Z"
+sources.crates.io.records 1
+sources.crates.io.licence "OSV MAL records from ossf/malicious-packages, Apache-2.0"
+sources.Go.url "$FAKE/Go/all.zip"
+sources.Go.zip {"etag":"\"Go/all.zip-681-17738753960149784834\""}
+sources.Go.changes {}
+sources.Go.cursor "2099-01-01T00:00:00Z"
+sources.Go.records 1
+sources.Go.licence "OSV MAL records from ossf/malicious-packages, Apache-2.0"

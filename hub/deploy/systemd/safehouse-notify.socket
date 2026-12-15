@@ -1,0 +1,18 @@
+# Desktop-session user socket for safehouse-notify.
+# Binds /run/safehouse-notify/notify.sock (0660, group safehouse-notify) inside the
+# tmpfiles-created /run/safehouse-notify directory (0750, desktop user : safehouse-notify).
+# safehouse-hub (User=safehouse, SupplementaryGroups=safehouse-notify) connects here and
+# sends only fixed severity and count enums; safehouse-notify verifies SO_PEERCRED (only
+# User=safehouse) before reading any byte.
+[Unit]
+Description=safehouse desktop notification socket
+
+[Socket]
+ListenStream=/run/safehouse-notify/notify.sock
+SocketGroup=safehouse-notify
+SocketMode=0660
+DirectoryMode=0750
+Accept=no
+
+[Install]
+WantedBy=sockets.target

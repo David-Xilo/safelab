@@ -1,0 +1,14 @@
+contract_version="0.1"
+module="pkg-guard"
+version="$VERSION"
+lockfiles=9
+unread=1
+packages=10
+"pkg-UID",4,"Known-malicious package in a lockfile: npm/pkg-guard-test-mal@1.2.3","npm","pkg-guard-test-mal","1.2.3","$ROOT/audit/projects/app","package-lock.json",["MAL-2099-0910"],null,null,null,null
+"pkg-UID",4,"Known-malicious package in a lockfile: npm/pkg-guard-test-mal@1.2.3","npm","pkg-guard-test-mal","1.2.3","$ROOT/audit/projects/d0/d1/d2/d3/d4/d5/d6/d7","package-lock.json",["MAL-2099-0910"],null,null,null,null
+"pkg-UID",4,"Known-exploited vulnerability: pypi/pkg-guard-test-uv@2.0.0","pypi","pkg-guard-test-uv","2.0.0","$ROOT/audit/projects/py","uv.lock",null,["GHSA-2099-cccc-0004"],["CVE-2099-0001"],["CVE-2099-0001"],"critical"
+"pkg-UID",3,"Vulnerable package: npm/pkg-guard-test-vuln@1.2.3","npm","pkg-guard-test-vuln","1.2.3","$ROOT/audit/projects/app","package-lock.json",null,["GHSA-2099-cccc-0002"],null,null,"high"
+"pkg-UID",2,"Vulnerable package: pypi/pkg-guard-test-req@3.1.0","pypi","pkg-guard-test-req","3.1.0","$ROOT/audit/projects/broken","requirements.txt",null,["GHSA-2099-cccc-0003"],null,null,"moderate"
+"pkg-UID",2,"Vulnerable package: go/example.com/pkg-guard-test-mod@1.0.0","go","example.com/pkg-guard-test-mod","1.0.0","$ROOT/audit/projects/gomod","go.mod",null,["GO-2099-0001"],null,null,null
+"pkg-UID",2,"Vulnerable package: pypi/pkg-guard-test-req@3.1.0","pypi","pkg-guard-test-req","3.1.0","$ROOT/audit/projects/req","requirements-dev.txt",null,["GHSA-2099-cccc-0003"],null,null,"moderate"
+"pkg-UID",2,"Vulnerable package: crates.io/pkg-guard-test-crate@0.1.0","crates.io","pkg-guard-test-crate","0.1.0","$ROOT/audit/projects/rust","Cargo.lock",null,["GHSA-2099-cccc-0001"],null,null,"low"

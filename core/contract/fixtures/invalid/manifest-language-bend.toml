@@ -1,0 +1,9 @@
+# Bend is not a language of the contract: the schema refuses it at /language.
+contract_version = "0.1"
+name = "example-bend"
+code = "EXL"
+version = "0.1.0"
+kind = "batch"
+language = "bend"
+description = "An example batch tool in a language the contract does not list"
+status_command = ["example-bend", "status", "--json"]

@@ -1,0 +1,12 @@
+# A synthetic daemon manifest serving over an AF_UNIX stream socket instead of a
+# loopback TCP port.
+contract_version = "0.1"
+name = "example-unix-daemon"
+code = "EXU"
+version = "0.1.0"
+kind = "daemon"
+language = "lean"
+description = "An example daemon reached over an AF_UNIX socket"
+service_unit = "example-unix-daemon.service"
+unix_socket = "/run/safehouse/example-unix-daemon.sock"
+console_route = "/example-unix"

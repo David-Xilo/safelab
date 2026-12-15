@@ -1,0 +1,121 @@
+{
+  "items": [
+    {
+      "uid": "per-00000000000000000000000000000011",
+      "title": "New autostart entry: example.desktop, by bash",
+      "module": "persist-watch",
+      "rule": "per.autostart",
+      "kind": "autostart",
+      "fact_key": "fact-11111111111111111111111111111111",
+      "severity_id": 4,
+      "status_id": 1,
+      "action": {
+        "command": "accept",
+        "tier": "confirm",
+        "params": {
+          "uid": "per-00000000000000000000000000000011"
+        }
+      },
+      "first_seen": "2099-01-02T09:00:00Z",
+      "last_seen": "2099-01-02T09:00:00Z",
+      "count": 1,
+      "next_step": "Accept it if you added this autostart entry; otherwise mark it real and check the program that wrote it and what the entry starts at login.",
+      "entities": [
+        {
+          "kind": "file",
+          "id": "/home/example/.config/autostart/example.desktop"
+        },
+        {
+          "kind": "process",
+          "id": "0b6f2d8e-0000-5000-8000-000000000002"
+        },
+        {
+          "kind": "event",
+          "id": "01890000-0000-7000-8000-000000000012"
+        },
+        {
+          "kind": "finding",
+          "id": "persist-watch/per-00000000000000000000000000000011"
+        }
+      ]
+    },
+    {
+      "uid": "per-00000000000000000000000000000013",
+      "title": "New autostart entry: accepted.desktop, by bash",
+      "module": "persist-watch",
+      "rule": "per.autostart",
+      "kind": "autostart",
+      "fact_key": "fact-22222222222222222222222222222222",
+      "severity_id": 4,
+      "status_id": 3,
+      "labels": [
+        "benign"
+      ],
+      "action": {
+        "command": "reopen",
+        "tier": "safe",
+        "params": {
+          "uid": "per-00000000000000000000000000000013"
+        }
+      },
+      "first_seen": "2099-01-01T09:00:00Z",
+      "last_seen": "2099-01-03T09:00:00Z",
+      "count": 3,
+      "next_step": "Accept it if you added this autostart entry; otherwise mark it real and check the program that wrote it and what the entry starts at login.",
+      "entities": [
+        {
+          "kind": "file",
+          "id": "/home/example/.config/autostart/accepted.desktop"
+        },
+        {
+          "kind": "process",
+          "id": "0b6f2d8e-0000-5000-8000-000000000003"
+        },
+        {
+          "kind": "event",
+          "id": "01890000-0000-7000-8000-000000000013"
+        },
+        {
+          "kind": "finding",
+          "id": "persist-watch/per-00000000000000000000000000000013"
+        }
+      ]
+    },
+    {
+      "uid": "per-00000000000000000000000000000014",
+      "title": "New autostart entry: gone.desktop, by bash",
+      "module": "persist-watch",
+      "rule": "per.autostart",
+      "kind": "autostart",
+      "fact_key": "fact-33333333333333333333333333333333",
+      "severity_id": 4,
+      "status_id": 4,
+      "labels": [
+        "real"
+      ],
+      "first_seen": "2099-01-01T10:00:00Z",
+      "last_seen": "2099-01-01T10:00:00Z",
+      "count": 1,
+      "next_step": "Accept it if you added this autostart entry; otherwise mark it real and check the program that wrote it and what the entry starts at login.",
+      "entities": [
+        {
+          "kind": "file",
+          "id": "/home/example/.config/autostart/gone.desktop"
+        },
+        {
+          "kind": "process",
+          "id": "0b6f2d8e-0000-5000-8000-000000000004"
+        },
+        {
+          "kind": "event",
+          "id": "01890000-0000-7000-8000-000000000014"
+        },
+        {
+          "kind": "finding",
+          "id": "persist-watch/per-00000000000000000000000000000014"
+        }
+      ]
+    }
+  ],
+  "next_cursor": null
+}
