@@ -115,6 +115,141 @@ def coverageProblem (healthy : Bool) (reason : Option String) (coverage : Array 
       if overs.all partSet.contains then none
       else some "coverage: a signal is over its limit but the reason does not name it"
 
+/-- Like `coverageProblem`, naming the duplicate or over-limit signal and the wire state.
+Signal names and states are schema-validated identifiers, never captured data. -/
+def coverageError (healthy : Bool) (state : String) (reason : Option String)
+    (coverage : Array Signal) : Option String := Id.run do
+  let partSet := (reason.map partSetOf).getD {}
+  let mut seen : Std.HashSet String := {}
+  for s in coverage do
+    if seen.contains s.name then
+      return some s!"coverage: {s.name} is listed twice"
+    seen := seen.insert s.name
+    if !s.over then
+      continue
+    if healthy then
+      return some s!"coverage: {s.name} is over its limit but the state is {state}"
+    if !partSet.contains s.name then
+      return some s!"coverage: {s.name} is over its limit but the reason does not name it"
+  return none
+
+/-- Synthetic fixture recall for one rule: how many of the rule's fixtures fired.
+`fixtures ≥ 1`, `fired ≤ fixtures`, and each `rule` appears at most once in a status's
+`fixture_recall` list (`fixtureRecallProblem` and `fixtureRecallError` check these).
+Holds rule keys, counts and optional UTC timestamps only, never captured data. -/
+structure FixtureRecall where
+  rule : String
+  fired : Nat
+  fixtures : Nat
+  checkedAt : Option String := none
+  extra : Fields := []
+
+def FixtureRecall.valid (r : FixtureRecall) : Bool :=
+  Safehouse.validFixtureRecallCounts r.fired r.fixtures
+
+def FixtureRecall.ratio? (r : FixtureRecall) : Option Float :=
+  Safehouse.fixtureRecallRatio? r.fired r.fixtures
+
+theorem FixtureRecall.valid_iff (r : FixtureRecall) :
+    r.valid = true ↔ 1 ≤ r.fixtures ∧ r.fired ≤ r.fixtures :=
+  Safehouse.validFixtureRecallCounts_iff r.fired r.fixtures
+
+theorem FixtureRecall.ratio_isSome_iff (r : FixtureRecall) :
+    r.ratio?.isSome = true ↔ 1 ≤ r.fixtures ∧ r.fired ≤ r.fixtures :=
+  Safehouse.fixtureRecallRatio_isSome_iff r.fired r.fixtures
+
+def FixtureRecall.codec : Codec FixtureRecall where
+  known := ["rule", "fired", "fixtures", "checked_at"]
+  read f extra := return {
+    rule := ← need f "rule", fired := ← need f "fired", fixtures := ← need f "fixtures",
+    checkedAt := ← may f "checked_at", extra }
+  write x := put "rule" x.rule ++ put "fired" x.fired ++ put "fixtures" x.fixtures
+    ++ putMay "checked_at" x.checkedAt
+  extra x := x.extra
+
+instance : FromJson FixtureRecall := ⟨FixtureRecall.codec.decode⟩
+instance : ToJson FixtureRecall := ⟨FixtureRecall.codec.encode⟩
+
+def hasDupRecallRule (rows : Array FixtureRecall) : Bool := Id.run do
+  let mut seen : Std.HashSet String := {}
+  for r in rows do
+    if seen.contains r.rule then return true
+    seen := seen.insert r.rule
+  return false
+
+/-- The fixture-recall clause the schema cannot check: rule keys are unique, `fixtures ≥ 1`,
+and `fired ≤ fixtures`. -/
+def fixtureRecallProblem (rows : Array FixtureRecall) : Option String :=
+  if hasDupRecallRule rows then some "fixture_recall: a rule is listed twice"
+  else if rows.toList.any (fun r => r.fixtures == 0) then some "fixture_recall: fixtures must be at least 1"
+  else if rows.toList.any (fun r => decide (r.fired > r.fixtures)) then some "fixture_recall: fired exceeds fixtures"
+  else none
+
+/-- Like `fixtureRecallProblem`, naming the offending rule key and counts. Rule keys are
+schema-validated identifiers, never captured data. -/
+def fixtureRecallError (rows : Array FixtureRecall) : Option String := Id.run do
+  let mut seen : Std.HashSet String := {}
+  for r in rows do
+    if seen.contains r.rule then
+      return some s!"fixture_recall: {r.rule} is listed twice"
+    seen := seen.insert r.rule
+    if r.fixtures == 0 then
+      return some s!"fixture_recall: {r.rule} has fixtures 0 (minimum 1)"
+    if r.fired > r.fixtures then
+      return some s!"fixture_recall: {r.rule} has fired ({r.fired}) > fixtures ({r.fixtures})"
+  return none
+
+/-- **Every row in a valid `fixture_recall` list has `1 ≤ fixtures` and `fired ≤ fixtures`.** -/
+theorem fixtureRecallProblem_none_bounds (rows : Array FixtureRecall)
+    (hok : fixtureRecallProblem rows = none) :
+    ∀ r ∈ rows.toList, 1 ≤ r.fixtures ∧ r.fired ≤ r.fixtures := by
+  unfold fixtureRecallProblem at hok
+  split at hok
+  · cases hok
+  · split at hok
+    · cases hok
+    · split at hok
+      · cases hok
+      · rename_i _ hnoZero hnoOver
+        intro r hmem
+        have hnz : r.fixtures ≠ 0 := by
+          intro hz
+          have : rows.toList.any (fun x => x.fixtures == 0) = true :=
+            List.any_eq_true.mpr ⟨r, hmem, by simp [hz]⟩
+          exact hnoZero this
+        have hle : r.fired ≤ r.fixtures := by
+          cases Nat.lt_or_ge r.fixtures r.fired with
+          | inl hgt =>
+            have : rows.toList.any (fun x => decide (x.fired > x.fixtures)) = true :=
+              List.any_eq_true.mpr ⟨r, hmem, by simp [hgt]⟩
+            exact absurd this hnoOver
+          | inr hle => exact hle
+        exact ⟨Nat.pos_of_ne_zero hnz, hle⟩
+
+/-- **A row with `fixtures = 0` is always rejected by `fixtureRecallProblem`.** -/
+theorem fixtureRecallProblem_of_zero (rows : Array FixtureRecall) (r : FixtureRecall)
+    (hmem : r ∈ rows.toList) (hzero : r.fixtures = 0) :
+    (fixtureRecallProblem rows).isSome = true := by
+  unfold fixtureRecallProblem
+  split
+  · rfl
+  · have hz : rows.toList.any (fun x => x.fixtures == 0) = true :=
+      List.any_eq_true.mpr ⟨r, hmem, by simp [hzero]⟩
+    simp [hz]
+
+/-- **A row with `fired > fixtures` is always rejected by `fixtureRecallProblem`.** -/
+theorem fixtureRecallProblem_of_over (rows : Array FixtureRecall) (r : FixtureRecall)
+    (hmem : r ∈ rows.toList) (hover : r.fired > r.fixtures) :
+    (fixtureRecallProblem rows).isSome = true := by
+  unfold fixtureRecallProblem
+  split
+  · rfl
+  · split
+    · rfl
+    · have ho : rows.toList.any (fun x => decide (x.fired > x.fixtures)) = true :=
+        List.any_eq_true.mpr ⟨r, hmem, by simp [hover]⟩
+      simp [ho]
+
 /-- A reason's text, or a fixed word when a state that is not healthy has none. -/
 def orUnstated (healthy : Bool) (text : String) : Option String :=
   if text != "" then some text
@@ -343,6 +478,7 @@ structure DaemonOf (T : Type) where
   store : Store
   ai : Ai
   coverage : Option (Array Signal) := none
+  fixtureRecall : Option (Array FixtureRecall) := none
   extra : Fields := []
 
 /-- Wire-decoded daemon status. -/
@@ -453,6 +589,7 @@ structure BatchOf (T : Type) where
   waiting : Array Waiting
   ruleCounts : Option (Array RuleCount) := none
   coverage : Option (Array Signal) := none
+  fixtureRecall : Option (Array FixtureRecall) := none
   extra : Fields := []
 
 /-- Wire-decoded batch status. -/
@@ -490,13 +627,13 @@ abbrev Batch.state (b : Batch) : BatchOwn := BatchOf.state b
 
 def DaemonOf.known : List String :=
   ["contract_version", "module", "version", "state", "reason", "since", "last_event_time",
-   "counts", "drops", "queue_depth", "store", "ai", "coverage"]
+   "counts", "drops", "queue_depth", "store", "ai", "coverage", "fixture_recall"]
 
 def DaemonOf.mapText {α β : Type} (f : α → β) (d : DaemonOf α) : DaemonOf β :=
   { contractVersion := d.contractVersion, module := d.module, version := d.version, own := d.own,
     stated := d.stated.map (·.map f), since := d.since, lastEventTime := d.lastEventTime,
     counts := d.counts, drops := d.drops, queueDepth := d.queueDepth, store := d.store, ai := d.ai,
-    coverage := d.coverage, extra := d.extra }
+    coverage := d.coverage, fixtureRecall := d.fixtureRecall, extra := d.extra }
 
 /-- Redacts a daemon status for the wire, resolving any missing coverage signal names into
 `reason` before redacting. -/
@@ -506,7 +643,7 @@ def Daemon.redact (r : Redactor) (d : Daemon) : RedactedDaemon :=
     stated := resolved.map (·.map (Redact.redact r)), since := d.since,
     lastEventTime := d.lastEventTime, counts := d.counts, drops := d.drops,
     queueDepth := d.queueDepth, store := d.store, ai := d.ai,
-    coverage := d.coverage, extra := d.extra }
+    coverage := d.coverage, fixtureRecall := d.fixtureRecall, extra := d.extra }
 
 def Daemon.codec : Codec Daemon where
   known := DaemonOf.known
@@ -515,6 +652,8 @@ def Daemon.codec : Codec Daemon where
     let stated : Option (Option String) ← may f "reason"
     let coverage : Option (Array Signal) ← may f "coverage"
     if let some p := coverageProblem own.healthy stated.join (coverage.getD #[]) then throw p
+    let fixtureRecall : Option (Array FixtureRecall) ← may f "fixture_recall"
+    if let some p := fixtureRecallProblem (fixtureRecall.getD #[]) then throw p
     let counts ← match f.lookup "counts" with
       | some j => openMapFromJson j
       | none => .error "missing key counts"
@@ -523,13 +662,13 @@ def Daemon.codec : Codec Daemon where
       version := ← need f "version", own, stated, since := ← need f "since",
       lastEventTime := ← need f "last_event_time", counts, drops := ← need f "drops",
       queueDepth := ← need f "queue_depth", store := ← need f "store", ai := ← need f "ai",
-      coverage, extra }
+      coverage, fixtureRecall, extra }
   write x := put "contract_version" x.contractVersion ++ put "module" x.module
     ++ put "version" x.version ++ put "state" x.state
     ++ putMay "reason" (wireReason x.stated (x.coverage.getD #[])) ++ put "since" x.since
     ++ put "last_event_time" x.lastEventTime ++ [("counts", openMapToJson x.counts)]
     ++ put "drops" x.drops ++ put "queue_depth" x.queueDepth ++ put "store" x.store
-    ++ put "ai" x.ai ++ putMay "coverage" x.coverage
+    ++ put "ai" x.ai ++ putMay "coverage" x.coverage ++ putMay "fixture_recall" x.fixtureRecall
   extra x := x.extra
 
 def RedactedDaemon.write (x : RedactedDaemon) : Fields :=
@@ -538,7 +677,7 @@ def RedactedDaemon.write (x : RedactedDaemon) : Fields :=
     ++ putMay "reason" x.stated ++ put "since" x.since
     ++ put "last_event_time" x.lastEventTime ++ [("counts", openMapToJson x.counts)]
     ++ put "drops" x.drops ++ put "queue_depth" x.queueDepth ++ put "store" x.store
-    ++ put "ai" x.ai ++ putMay "coverage" x.coverage
+    ++ put "ai" x.ai ++ putMay "coverage" x.coverage ++ putMay "fixture_recall" x.fixtureRecall
 
 def RedactedDaemon.encode (x : RedactedDaemon) : Json :=
   let extras := x.extra.filter fun kv => !DaemonOf.known.contains kv.1
@@ -550,12 +689,13 @@ instance : ToJson RedactedDaemon := ⟨RedactedDaemon.encode⟩
 
 def BatchOf.known : List String :=
   ["contract_version", "module", "version", "state", "reason", "last_run", "waiting",
-   "rule_counts", "coverage"]
+   "rule_counts", "coverage", "fixture_recall"]
 
 def BatchOf.mapText {α β : Type} (f : α → β) (b : BatchOf α) : BatchOf β :=
   { contractVersion := b.contractVersion, module := b.module, version := b.version, own := b.own,
     stated := b.stated.map (·.map f), lastRun := b.lastRun, waiting := b.waiting,
-    ruleCounts := b.ruleCounts, coverage := b.coverage, extra := b.extra }
+    ruleCounts := b.ruleCounts, coverage := b.coverage, fixtureRecall := b.fixtureRecall,
+    extra := b.extra }
 
 /-- Redacts a batch status for the wire, resolving any missing coverage signal names into
 `reason` before redacting. -/
@@ -563,7 +703,8 @@ def Batch.redact (r : Redactor) (b : Batch) : RedactedBatch :=
   let resolved := wireReason b.stated (b.coverage.getD #[])
   { contractVersion := b.contractVersion, module := b.module, version := b.version, own := b.own,
     stated := resolved.map (·.map (Redact.redact r)), lastRun := b.lastRun, waiting := b.waiting,
-    ruleCounts := b.ruleCounts, coverage := b.coverage, extra := b.extra }
+    ruleCounts := b.ruleCounts, coverage := b.coverage, fixtureRecall := b.fixtureRecall,
+    extra := b.extra }
 
 def Batch.codec : Codec Batch where
   known := BatchOf.known
@@ -572,14 +713,18 @@ def Batch.codec : Codec Batch where
     let stated : Option (Option String) ← may f "reason"
     let coverage : Option (Array Signal) ← may f "coverage"
     if let some p := coverageProblem own.healthy stated.join (coverage.getD #[]) then throw p
+    let fixtureRecall : Option (Array FixtureRecall) ← may f "fixture_recall"
+    if let some p := fixtureRecallProblem (fixtureRecall.getD #[]) then throw p
     return {
       contractVersion := ← need f "contract_version", module := ← need f "module",
       version := ← need f "version", own, stated, lastRun := ← need f "last_run",
-      waiting := ← need f "waiting", ruleCounts := ← may f "rule_counts", coverage, extra }
+      waiting := ← need f "waiting", ruleCounts := ← may f "rule_counts", coverage,
+      fixtureRecall, extra }
   write x := put "contract_version" x.contractVersion ++ put "module" x.module
     ++ put "version" x.version ++ put "state" x.state
     ++ putMay "reason" (wireReason x.stated (x.coverage.getD #[])) ++ put "last_run" x.lastRun
     ++ put "waiting" x.waiting ++ putMay "rule_counts" x.ruleCounts ++ putMay "coverage" x.coverage
+    ++ putMay "fixture_recall" x.fixtureRecall
   extra x := x.extra
 
 def RedactedBatch.write (x : RedactedBatch) : Fields :=
@@ -587,6 +732,7 @@ def RedactedBatch.write (x : RedactedBatch) : Fields :=
     ++ put "version" x.version ++ put "state" x.state
     ++ putMay "reason" x.stated ++ put "last_run" x.lastRun
     ++ put "waiting" x.waiting ++ putMay "rule_counts" x.ruleCounts ++ putMay "coverage" x.coverage
+    ++ putMay "fixture_recall" x.fixtureRecall
 
 def RedactedBatch.encode (x : RedactedBatch) : Json :=
   let extras := x.extra.filter fun kv => !BatchOf.known.contains kv.1
@@ -605,6 +751,10 @@ def state : ModuleStatus → State
 def signals : ModuleStatus → Array Signal
   | .daemon d => d.coverage.getD #[]
   | .batch b => b.coverage.getD #[]
+
+def fixtureRecall : ModuleStatus → Array FixtureRecall
+  | .daemon d => d.fixtureRecall.getD #[]
+  | .batch b => b.fixtureRecall.getD #[]
 
 def stated : ModuleStatus → Option String
   | .daemon d => d.stated.join

@@ -40,4 +40,32 @@ def unixSocketDirMode : Nat := 0o750
 /-- Maximum allowed permission bits on an `AF_UNIX` socket file (`rw-rw----`). -/
 def unixSocketMode : Nat := 0o660
 
+/-- Whether a fixture-recall row's counts satisfy the contract (`1 ≤ fixtures` and
+`fired ≤ fixtures`). Compiler-free so daemons can validate counts without `Lean.*` imports. -/
+def validFixtureRecallCounts (fired fixtures : Nat) : Bool :=
+  decide (1 ≤ fixtures ∧ fired ≤ fixtures)
+
+/-- Recall ratio `fired / fixtures` in `[0, 1]`, or `none` when counts violate the contract. -/
+def fixtureRecallRatio? (fired fixtures : Nat) : Option Float :=
+  if validFixtureRecallCounts fired fixtures then
+    some (Float.ofNat fired / Float.ofNat fixtures)
+  else
+    none
+
+theorem validFixtureRecallCounts_iff (fired fixtures : Nat) :
+    validFixtureRecallCounts fired fixtures = true ↔ 1 ≤ fixtures ∧ fired ≤ fixtures := by
+  simp [validFixtureRecallCounts]
+
+theorem fixtureRecallRatio_isSome_iff (fired fixtures : Nat) :
+    (fixtureRecallRatio? fired fixtures).isSome = true ↔ 1 ≤ fixtures ∧ fired ≤ fixtures := by
+  unfold fixtureRecallRatio?
+  by_cases h : validFixtureRecallCounts fired fixtures = true
+  · simp [h, (validFixtureRecallCounts_iff fired fixtures).mp h]
+  · have hf : validFixtureRecallCounts fired fixtures = false := by
+      cases hv : validFixtureRecallCounts fired fixtures <;> simp_all
+    have hnot : ¬ (1 ≤ fixtures ∧ fired ≤ fixtures) := by
+      intro hok
+      exact h ((validFixtureRecallCounts_iff fired fixtures).mpr hok)
+    simp [hf, hnot]
+
 end Safehouse

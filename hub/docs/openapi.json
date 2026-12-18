@@ -2163,7 +2163,7 @@
               "null"
             ],
             "format": "double",
-            "description": "Fixtures firing over fixtures; `null`: no module reports its fixture runs yet."
+            "description": "Fixtures firing over fixtures (`fired / fixtures` in `[0, 1]`) from the module's status `fixture_recall`; `null` when absent or invalid."
           },
           "routine": {
             "type": "integer",

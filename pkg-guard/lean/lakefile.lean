@@ -99,9 +99,11 @@ target curlShim pkg : FilePath := shimObject pkg "curl"
 target zipShim pkg : FilePath := shimObject pkg "zip"
 target fileShim pkg : FilePath := shimObject pkg "file"
 target execShim pkg : FilePath := shimObject pkg "exec"
+target unixShim pkg : FilePath := shimObject pkg "unix"
 
 extern_lib pkgguardshim pkg := do
-  let objects := #[← curlShim.fetch, ← zipShim.fetch, ← fileShim.fetch, ← execShim.fetch]
+  let objects := #[← curlShim.fetch, ← zipShim.fetch, ← fileShim.fetch, ← execShim.fetch,
+    ← unixShim.fetch]
   buildStaticLib (pkg.staticLibDir / nameToStaticLib "pkgguardshim") objects
 
 @[default_target]

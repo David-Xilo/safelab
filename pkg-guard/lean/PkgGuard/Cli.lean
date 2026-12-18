@@ -1,6 +1,7 @@
 import PkgGuard.AuditRun
 import PkgGuard.Update
 import PkgGuard.Reads
+import PkgGuard.Watch
 
 /-!
 # The command line
@@ -17,7 +18,10 @@ def usageText : String :=
   "usage: pkg-guard update [--full] [--accept-shrink] [--data DIR] | status [--json] [--data DIR] | " ++
   "lookup [--data DIR] ECOSYSTEM NAME | list [--json] [--data DIR] | attention [--json] [--data DIR] | " ++
   "accept [--reason TEXT] [--data DIR] UID | reopen [--data DIR] UID | audit [--root DIR]... [--data DIR] | " ++
-  "advisories [--json] [--data DIR] | shims install [--dir DIR] | --version"
+  "advisories [--json] [--data DIR] | observe [--data DIR] --process-uid UUID --observed-at TIME " ++
+  "--tool TOOL --command CMD --package ECO/NAME --version VER --origin ORIGIN --pid PID | " ++
+  "watch [--sniffer-socket PATH] [--gateway-socket PATH] [--token PATH] [--state PATH] [--shim-root DIR] | " ++
+  "shims install [--dir DIR] | --version"
 
 def usage : IO UInt32 := do
   IO.eprintln usageText
@@ -163,6 +167,73 @@ def shims (rest : List String) : IO UInt32 := do
       | none => IO.ofExcept ((← Reads.defaultShimDir).mapError IO.userError)
     Reads.installShims dir.normalize
 
+def observe (rest : List String) : IO UInt32 := do
+  let some p := parseArgs []
+    ["data", "process-uid", "observed-at", "tool", "command", "package", "version", "origin", "pid"]
+    rest {} | usage
+  unless p.rest.isEmpty do return ← usage
+  let need (k : String) : Except String String :=
+    match p.get? k with
+    | some v => .ok v
+    | none => .error s!"observe requires --{k}"
+  let parsed : Except String Observe.Input := do
+    Observe.parseInput (← need "process-uid") (← need "observed-at") (← need "tool")
+      (← need "command") (← need "package") (← need "version") (← need "origin") (← need "pid")
+  match parsed with
+  | .error e =>
+    IO.eprintln (Shim.escape s!"pkg-guard: {e}")
+    return 2
+  | .ok inp =>
+    failing do
+      Observe.run (← dataDir (p.get? "data")) inp
+
+private def parseNatOpt (p : Parsed) (k : String) : Except String (Option Nat) :=
+  match p.get? k with
+  | none => .ok none
+  | some s =>
+    if !s.isEmpty && s.all Char.isDigit then
+      match s.toNat? with
+      | some n => .ok (some n)
+      | none => .error s!"--{k} must be a non-negative integer"
+    else .error s!"--{k} must be a non-negative integer"
+
+def watch (rest : List String) : IO UInt32 := do
+  let some p := parseArgs []
+    ["sniffer-socket", "gateway-socket", "token", "state", "shim-root", "peer-uid", "peer-gid",
+     "max-pages", "max-lookups", "max-submits", "budget-secs"]
+    rest {} | usage
+  unless p.rest.isEmpty do return ← usage
+  let cfgRes : Except String Watch.Config := do
+    let shimRoot ← match p.get? "shim-root" with
+      | none => .ok none
+      | some r =>
+        if Watch.validShimRoot r then .ok (some r)
+        else .error "--shim-root must be a normalized absolute directory path"
+    return {
+      snifferSocket := (p.get? "sniffer-socket").getD Watch.defaultSnifferSocket,
+      gatewaySocket := (p.get? "gateway-socket").getD Watch.defaultGatewaySocket,
+      tokenPath := (p.get? "token").getD Watch.defaultTokenPath,
+      statePath := (p.get? "state").getD Watch.defaultStatePath,
+      shimRoot,
+      peerUid := ← parseNatOpt p "peer-uid",
+      peerGid := ← parseNatOpt p "peer-gid",
+      maxPages := (← parseNatOpt p "max-pages").getD Watch.defaultMaxPages,
+      maxLookups := (← parseNatOpt p "max-lookups").getD Watch.defaultMaxLookups,
+      maxSubmits := (← parseNatOpt p "max-submits").getD Watch.defaultMaxSubmits,
+      budgetSecs := (← parseNatOpt p "budget-secs").getD Watch.defaultBudgetSecs }
+  match cfgRes with
+  | .error e =>
+    IO.eprintln (Shim.escape s!"pkg-guard: {e}")
+    return 2
+  | .ok cfg =>
+    failing do
+      let summary ← Watch.run cfg
+      match summary.partialReason with
+      | none =>
+        IO.println s!"watch ok: {summary.events} launches, {summary.candidates} unshimmed installs, {summary.submitted} submitted"
+      | some reason =>
+        IO.println s!"watch partial ({reason}): {summary.events} launches, {summary.candidates} unshimmed installs, {summary.submitted} submitted"
+
 /-- Keeps the run records bounded; a failure to prune does not fail the run. -/
 def prune (dir : System.FilePath) : IO Unit := do
   try Reads.pruneRuns dir catch e => IO.eprintln s!"pkg-guard: run records not pruned: {e}"
@@ -199,6 +270,8 @@ def main (args : List String) (settings : IO Update.Settings) (host : IO Host.Se
   | "lookup" :: rest => lookup rest
   | "accept" :: rest => setStatus .accept rest
   | "reopen" :: rest => setStatus .reopen rest
+  | "observe" :: rest => observe rest
+  | "watch" :: rest => watch rest
   | "shims" :: rest => shims rest
   | ["--version"] =>
     IO.println s!"pkg-guard {Store.version}"

@@ -1,6 +1,7 @@
 module
 
 public import Safehouse.Attention
+public import Safehouse.Schema.Validate
 public import Safehouse.Status
 
 /-!
@@ -120,6 +121,32 @@ private def signalDef : Json :=
     ])])
   ]
 
+private def fixtureRecallDef : Json :=
+  obj [
+    ("type", Json.str "object"),
+    ("description", Json.str "Synthetic fixture recall for one rule: how many of the rule's fixtures fired. fired must be at most fixtures and each rule appears at most once (rules the schema cannot check; the core's recall check holds them); no captured data"),
+    ("propertyNames", safePropertyNames),
+    ("required", strArr ["rule", "fired", "fixtures"]),
+    ("properties", obj [
+      ("rule", obj [
+        ("type", Json.str "string"),
+        ("pattern", Json.str keyPattern),
+        ("description", Json.str "The rule key, finding_info.analytic.uid; unique in the list, no captured data")
+      ]),
+      ("fired", obj [
+        ("type", Json.str "integer"),
+        ("minimum", toJson (0 : Nat)),
+        ("description", Json.str "Fixtures for this rule that fired (0 to fixtures)")
+      ]),
+      ("fixtures", obj [
+        ("type", Json.str "integer"),
+        ("minimum", toJson (1 : Nat)),
+        ("description", Json.str "Total synthetic fixtures run for this rule (at least 1)")
+      ]),
+      ("checked_at", timeSchema false (some "When these fixtures were checked (UTC)"))
+    ])
+  ]
+
 private def nextStepDef (desc : String) : Json :=
   obj [
     ("type", Json.str "string"),
@@ -145,7 +172,8 @@ def statusSchema : Json :=
     ("$defs", obj [
       ("count", countDef),
       ("time", timeSchema true),
-      ("signal", signalDef)
+      ("signal", signalDef),
+      ("fixture_recall", fixtureRecallDef)
     ]),
     ("properties", obj [
       ("contract_version", obj [("const", Json.str Safehouse.contractVersion)]),
@@ -203,6 +231,11 @@ def statusSchema : Json :=
         ("type", Json.str "array"),
         ("description", Json.str "What the module can see of its input. Optional; a module without it reports no coverage. A signal over its limit needs a state that is not healthy and its name in reason (a rule the schema cannot check; the core's coverage check holds it)"),
         ("items", obj [("$ref", Json.str "#/$defs/signal")])
+      ]),
+      ("fixture_recall", obj [
+        ("type", Json.str "array"),
+        ("description", Json.str "Per-rule synthetic fixture recall. Optional; a module without it reports no fixture recall. fired must be at most fixtures and each rule appears at most once (rules the schema cannot check; the core's recall check holds them)"),
+        ("items", obj [("$ref", Json.str "#/$defs/fixture_recall")])
       ])
     ])
   ]
@@ -217,7 +250,7 @@ def batchStatusSchema : Json :=
     ("type", Json.str "object"),
     ("propertyNames", safePropertyNames),
     ("required", strArr ["contract_version", "module", "version", "state", "last_run", "waiting"]),
-    ("$defs", obj [("signal", signalDef)]),
+    ("$defs", obj [("signal", signalDef), ("fixture_recall", fixtureRecallDef)]),
     ("properties", obj [
       ("contract_version", obj [("const", Json.str Safehouse.contractVersion)]),
       ("module", obj [("type", Json.str "string"), ("pattern", Json.str modulePattern)]),
@@ -293,6 +326,11 @@ def batchStatusSchema : Json :=
         ("type", Json.str "array"),
         ("description", Json.str "What the module can see of its input. Optional; a module without it reports no coverage. A signal over its limit needs a state that is not healthy and its name in reason (a rule the schema cannot check; the core's coverage check holds it)"),
         ("items", obj [("$ref", Json.str "#/$defs/signal")])
+      ]),
+      ("fixture_recall", obj [
+        ("type", Json.str "array"),
+        ("description", Json.str "Per-rule synthetic fixture recall. Optional; a module without it reports no fixture recall. fired must be at most fixtures and each rule appears at most once (rules the schema cannot check; the core's recall check holds them)"),
+        ("items", obj [("$ref", Json.str "#/$defs/fixture_recall")])
       ])
     ])
   ]

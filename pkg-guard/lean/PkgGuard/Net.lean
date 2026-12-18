@@ -1,7 +1,7 @@
 /-!
 # The C shims
 
-`c/curl.c`, `c/zip.c`, `c/file.c` and `c/exec.c`, each tens of lines; everything above them is Lean.
+`c/curl.c`, `c/zip.c`, `c/file.c`, `c/exec.c` and `c/unix.c`, each tens of lines; everything above them is Lean.
 -/
 
 namespace PkgGuard.Net
@@ -109,5 +109,14 @@ opaque symlink (target link : @& String) : IO Unit
 with changes, or `unknown`. -/
 @[extern "pkg_guard_build_commit"]
 opaque buildCommit : Unit → String
+
+/-- Reads up to `maxBytes` (clamped to `[1, 1 MiB]`) from a connected `AF_UNIX` stream fd
+within `timeoutMs`; empty `ByteArray` signals clean EOF. -/
+@[extern "pkg_guard_fd_read"]
+opaque fdRead (fd : UInt32) (maxBytes : USize) (timeoutMs : UInt32) : IO ByteArray
+
+/-- Writes all of `data` to a connected `AF_UNIX` stream fd within `timeoutMs`. -/
+@[extern "pkg_guard_fd_write"]
+opaque fdWrite (fd : UInt32) (data : @& ByteArray) (timeoutMs : UInt32) : IO Unit
 
 end PkgGuard.Net

@@ -2,7 +2,7 @@ import Lake
 open Lake DSL System
 
 package «safehouse-core» where
-  version := v!"0.24.0"
+  version := v!"0.25.0"
   leanOptions := #[⟨`autoImplicit, false⟩]
 
 /-- The contract files the library reads at compile time: a change to one rebuilds it. -/

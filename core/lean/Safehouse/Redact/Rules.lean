@@ -47,6 +47,8 @@ private meta def allowlistOf (t : Table) : Except String AllowlistDef := do
     stopwords := ← strs t `stopwords
     allMustMatch := condition.any (·.toLower == "and")
     hasPathOrCommit := !paths.isEmpty || !commits.isEmpty
+    paths
+    hasCommit := !commits.isEmpty
   }
 
 /-- A table's fields. A dotted key in TOML nests, so a list of tables reads the same. -/
@@ -72,14 +74,16 @@ private meta def ruleOf (t : Table) : Except String RuleDef := do
     | none => pure 0
     | some (.integer _ n) => pure n.toNat
     | some _ => throw s!"{id}: secretGroup is not a number"
+  let path ← str? t `path
   return {
     id
     regex := ← str? t `regex
     keywords := ← strs t `keywords
     entropyMilli := ← milliOf (field? t `entropy)
     secretGroup
-    hasPath := (← str? t `path).isSome
+    hasPath := path.isSome
     allowlists := ← (← tablesOf t `allowlists).mapM allowlistOf
+    path
   }
 
 private meta def fileOf (t : Table) : Except String RuleFile := do
@@ -109,12 +113,12 @@ private meta instance : Quote Target where
 private meta instance : Quote AllowlistDef where
   quote a := Syntax.mkCApp ``AllowlistDef.mk
     #[quote a.regexes, quote a.target, quote a.stopwords, quote a.allMustMatch,
-      quote a.hasPathOrCommit]
+      quote a.hasPathOrCommit, quote a.paths, quote a.hasCommit]
 
 private meta instance : Quote RuleDef where
   quote r := Syntax.mkCApp ``RuleDef.mk
     #[quote r.id, quote r.regex, quote r.keywords, quote r.entropyMilli, quote r.secretGroup,
-      quote r.hasPath, quote r.allowlists]
+      quote r.hasPath, quote r.allowlists, quote r.path]
 
 private meta instance : Quote RuleFile where
   quote f := Syntax.mkCApp ``RuleFile.mk #[quote f.allowlist, quote f.rules]

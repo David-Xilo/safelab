@@ -2,9 +2,8 @@
 
 Version 0.1. This file holds the exact shapes; what each core release changed is in
 [CHANGELOG.md](../CHANGELOG.md). The machine-readable parts are in [`schemas/`](schemas)
-and [`fixtures/`](fixtures): JSON Schemas (2020-12) and synthetic fixtures. The Go package
-`contract` ([`embed.go`](embed.go)) embeds both, and the core's tests validate every
-fixture against its schema.
+and [`fixtures/`](fixtures): JSON Schemas (2020-12) and synthetic fixtures. The core's
+Lean and Rust tests validate every fixture against its schema.
 
 The contract is language-neutral. A module meets it through files, HTTP and
 schemas. Shared code in safehouse-core is optional: each language may validate with its
@@ -21,7 +20,7 @@ own tools, and conformance is always proved against these schemas and fixtures.
   `status`, a batch status and the top level of a manifest. For defense against prototype
   pollution and control-character injection, every schema refuses the property names
   `__proto__`, `constructor`, `prototype`, and any key containing C0, DEL or C1 control
-  characters (`propertyNames`). Typed Go, Rust and Lean codecs validate known fields and
+  characters (`propertyNames`). Typed Rust and Lean codecs validate known fields and
   keep other keys in `extra`; JSON Schema validation enforces `propertyNames`.
   [`cases/schemas.json`](cases/schemas.json) holds accepted documents with benign unknown
   keys and refused documents with forbidden property names on each of these objects.
@@ -244,6 +243,7 @@ peers verified by kernel `SO_PEERCRED`). Remote access goes through the gateway.
 | `store.bytes`, `store.events` | Store size |
 | `ai.mode`, `ai.provider_state`, `ai.budget` | `jev`, `local` or `off`; provider `ok`, `degraded`, `down` or `unused`; budget `used`, `cap`, `unit` (`calls`, `tokens`, `usd`) and `window` (`minute`, `day`, `run`), or `null` without AI |
 | `coverage` | What the module can see of its input: a list of [signals](#coverage). Optional; see [Versioning](#versioning) |
+| `fixture_recall` | Synthetic fixture recall per rule: a list of [recall rows](#fixture-recall). Optional; see [Versioning](#versioning) |
 
 All times are RFC 3339 in UTC with a `Z` suffix and up to nine fractional digits.
 
@@ -271,11 +271,32 @@ object:
   is the oldest input it trusts.
 
 JSON Schema cannot compare two values in one document, so the schemas check each
-signal's shape and not this rule. The core checks it: Go `batch.CoverageError`, Rust
-`DaemonStatus::coverage_error` and `BatchStatus::coverage_error`. `batch.CoverageReason`
-and `status::coverage_reason` give the part of `reason` that names the signals over their
+signal's shape and not this rule. The core checks it: Rust
+`DaemonStatus::coverage_error` and `BatchStatus::coverage_error`, and Lean
+`Status.coverageProblem` and `Status.coverageError`. Rust `status::coverage_reason` and
+Lean `Status.coverageReason` give the part of `reason` that names the signals over their
 limits. Examples: [`status-coverage.json`](fixtures/status-coverage.json),
 [`batch-status-stale-index.json`](fixtures/batch-status-stale-index.json).
+
+<a name="fixture-recall"></a>
+
+**Fixture recall.** A module that checks its rules against synthetic fixtures may report
+per-rule recall in `status` or batch status under `fixture_recall`, so a reader can compute
+`fired / fixtures` per rule without captured data. Each entry is one object:
+
+| Field | Rule |
+|---|---|
+| `rule` | The rule key, `finding_info.analytic.uid`, matching `^[!#-\[\]-~]{1,200}$`, unique in the list; no captured data |
+| `fired` | Non-negative integer (`0` to `fixtures`): synthetic fixtures for this rule that fired |
+| `fixtures` | Positive integer (at least `1`): total synthetic fixtures run for this rule |
+| `checked_at` | Optional UTC time (RFC 3339 with `Z` suffix) when these fixtures were checked |
+
+JSON Schema cannot compare `fired` with `fixtures` or enforce unique `rule` keys across an
+array, so the schemas check each row's shape and the core checks both clauses: Rust
+`DaemonStatus::fixture_recall_error` and `BatchStatus::fixture_recall_error`, and Lean
+`Status.fixtureRecallProblem` and `Status.fixtureRecallError`. Examples:
+[`status-recall.json`](fixtures/status-recall.json),
+[`batch-status-recall.json`](fixtures/batch-status-recall.json).
 
 **Metrics.** The prefix is the module code in lower case (`sniff_`, `sec_`). Required:
 
@@ -338,6 +359,7 @@ matching [`batch-status.schema.json`](schemas/batch-status.schema.json):
 | `waiting` | A list of `what`, `why` and an optional `count` |
 | `rule_counts` | A tool that writes findings: its [per-rule counts](#findings), a list of `rule`, `day`, `severity_id`, `label` and `count`, empty when it holds none. Optional; see [Versioning](#versioning) |
 | `coverage` | What the tool can see of its input, such as its index's age: a list of [signals](#coverage). Optional; see [Versioning](#versioning) |
+| `fixture_recall` | Synthetic fixture recall per rule: a list of [recall rows](#fixture-recall). Optional; see [Versioning](#versioning) |
 
 The command exits 0 when it could report, whatever the state. A batch tool gains
 HTTP endpoints only when the console needs them.
@@ -522,7 +544,7 @@ a declared command with declared params.
 An attention read returns one page, so what a reader holds and what the gateway passes on
 stay bounded however long a module runs. Three numbers bound the read and the log behind it.
 They are constants in the `$defs` of [`attention.schema.json`](schemas/attention.schema.json),
-each with its reason, and the Go, Rust and Lean constants are tested equal to them:
+each with its reason, and the Rust and Lean constants are tested equal to them:
 
 | Constant | Value | What it bounds |
 |---|---|---|
@@ -698,7 +720,8 @@ A module conforms to 0.1 when:
 1. its event fixtures validate against the OCSF schema exports it uses;
 2. its `status` (or `status --json`), `healthz` and manifest fixtures validate against
    the schemas in `schemas/`, and a live response does too; a status with `coverage`
-   also meets the [coverage](#coverage) rule;
+   also meets the [coverage](#coverage) rule, and one with `fixture_recall` meets the
+   [fixture recall](#fixture-recall) rule;
 3. `/metrics` exposes the required metrics;
 4. a daemon's error and list bodies validate against `error.schema.json` and
    `page.schema.json`;
@@ -717,12 +740,12 @@ A module conforms to 0.1 when:
    process an incident is anchored on, so a missing one loses the anchor without an error.
 
 Each module records its own conformance in its tests and evidence. The fixtures in
-`fixtures/` show valid documents; `go test ./contract/` validates each one against its
-schema.
+`fixtures/` show valid documents; `contract/conform.sh` validates each one against its
+schema in Lean and in Rust.
 
 **The runner.** `contract/conform.sh [DIR]` checks every fixture, and every read output in
 `DIR` when given, against the schemas `cases/schemas.json` gives its file name's prefix,
-in Go and in Rust, and runs the shared cases. It names the tag of the checkout it runs in;
+in Lean and in Rust, and runs the shared cases. It names the tag of the checkout it runs in;
 to check outputs against the tag a module pins, run it in a checkout of that tag (from
 `v0.16.0`). Both validators assert `format`, so a `date-time` must be a real time: a
 pattern alone takes `2099-13-01T00:00:00Z`. Name each output with its prefix, such as
@@ -745,13 +768,12 @@ optional, like the code.
   `schemas` gives each schema, by its path under `contract/`, the documents it must
   `accept` and `refuse`. A case holds a `reason` and a `doc`, or a `fixture` under
   `fixtures/`. A refused case may name `at`, the path the schema refuses it at, or
-  `coverage`, words of the coverage clause's refusal, when the schema accepts it and only
-  that clause refuses it. A new refusal is one line in this file. Readers: Go
-  `contract/contract_test.go`, Rust `rust/tests/contract.rs`, and Lean
-  `lean/SafehouseTest.lean` for the accepted `status` and batch status documents.
+  `coverage` / `fixture_recall`, words of the semantic clause's refusal, when the schema
+  accepts it and only that clause refuses it. A new refusal is one line in this file. Readers: Rust
+  `rust/tests/contract.rs` and Lean `lean/SafehouseTest.lean`.
 - [`rules/`](rules/README.md): redaction rules for secrets in command lines and text
   (ours and gitleaks', MIT), with `cases.json`, the cases every loader must pass
-  Loaders: Go `go/redact`, Rust `redact` in `rust/`.
+  Loaders: Rust `redact` in `rust/`, Lean `Safehouse.Redact` in `lean/`.
 - [`ids/process-uid.json`](ids/process-uid.json): `process.uid`, the identity of one
   process instance, is the UUIDv5 of `<boot_id>:<pid>:<start_ticks>` (the kernel's
   `boot_id`, the pid, and the start time in clock ticks since boot, `/proc/<pid>/stat`
@@ -759,7 +781,7 @@ optional, like the code.
   Code: Rust `id::process_uid` in `rust/`, Lean `Id.processUid` in `lean/`.
 - [`ocsf/`](ocsf): OCSF 1.9.0 class exports for classes that two writers share, with
   profiles `datetime` and `host`. Today `detection_finding.schema.json` (2004), used by
-  the Go types in `go/ocsf` and validated against
+  the Rust and Lean finding types and validated against
   `fixtures/ocsf-detection-finding-*.json`. A class with one writer keeps its export in
   that module.
 

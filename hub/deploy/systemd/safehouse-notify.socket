@@ -1,11 +1,15 @@
 # Desktop-session user socket for safehouse-notify.
+# Bound to graphical-session.target (not sockets.target) so Linger=yes does not start it
+# at boot before the desktop session and org.freedesktop.Notifications exist.
 # Binds /run/safehouse-notify/notify.sock (0660, group safehouse-notify) inside the
 # tmpfiles-created /run/safehouse-notify directory (0750, desktop user : safehouse-notify).
 # safehouse-hub (User=safehouse, SupplementaryGroups=safehouse-notify) connects here and
-# sends only fixed severity and count enums; safehouse-notify verifies SO_PEERCRED (only
-# User=safehouse) before reading any byte.
+# sends only fixed severity and count enums (or exact v1 ping); safehouse-notify verifies
+# SO_PEERCRED (only User=safehouse) before reading any byte.
 [Unit]
 Description=safehouse desktop notification socket
+PartOf=graphical-session.target
+After=graphical-session.target
 
 [Socket]
 ListenStream=/run/safehouse-notify/notify.sock
@@ -15,4 +19,4 @@ DirectoryMode=0750
 Accept=no
 
 [Install]
-WantedBy=sockets.target
+WantedBy=graphical-session.target

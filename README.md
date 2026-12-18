@@ -12,7 +12,7 @@ folder. Each module builds, tests and installs alone, from its own folder and `c
 
 | Folder | What it watches |
 |---|---|
-| [core/](core/) | Nothing itself: it holds the contract every module meets and the Go, Rust and Lean packages the modules share |
+| [core/](core/) | Nothing itself: it holds the contract every module meets and the Rust and Lean packages the modules share |
 | [pkg-guard/](pkg-guard/) | Package installs. It stops an `npm`, `pip`, `uv` or `cargo` install of a known-malicious package before the real tool runs, and audits the lockfiles under your project folders and the machine's own packages against known-malicious packages, published advisories and the catalogue of exploited vulnerabilities |
 | [hub/](hub/) | The other modules. It reads their findings, links findings that share a process, a session, an event or a time window into incidents, rates each alert rule against a daily budget and writes a weekly digest of counts |
 
@@ -48,25 +48,23 @@ The core's packages implement these shapes, but using them is optional: a module
 language conforms when what it prints and serves validates against the schemas.
 `core/contract/conform.sh DIR` checks every example in the contract and each output saved
 in `DIR` under its schema's prefix (such as `status-<module>.json` or
-`manifest-<module>.toml`), in Go and in Rust.
+`manifest-<module>.toml`), in Lean and in Rust.
 
 A module here names the core by a relative path into `core/`, never by a URL: a Cargo
-dependency `{ path = "../core/rust" }`, a Lake `require` from the `core/lean` folder, or a
-Go `replace` to `../core`. A new module does the same, and needs nothing else from this
-repository.
+dependency `{ path = "../core/rust" }` or a Lake `require` from the `core/lean` folder. A
+new module does the same, and needs nothing else from this repository.
 
 ## Build and install one module
 
 Take the module's folder and `core/`, side by side as they are here: a clone of this
 repository, or a copy of those two folders alone. Install the toolchains the folder pins:
 
-- Go: the version in its `go.mod`.
 - Rust: the channel in its `rust-toolchain.toml`.
 - Lean: the version in its `lean-toolchain`, through [elan](https://github.com/leanprover/elan),
   and Clang. The Lean builds link libraries from the system, at the Debian and Ubuntu
   x86-64 paths: PCRE2 for the core, curl and libzip for pkg-guard, SQLite for the hub.
-  `apt install clang libpcre2-dev libcurl4-openssl-dev libzip-dev libsqlite3-dev`
-  installs them all.
+  `apt install clang libpcre2-dev libcurl4-openssl-dev libzip-dev libsqlite3-dev python3`
+  installs them all (`python3` is used only by test suites, not by the built binaries).
 
 Then build and test from the module's folder, for example the hub:
 
@@ -77,9 +75,10 @@ lake build
 formal/check.sh
 ```
 
-A Go module runs `go test ./...`, a Lean package `lake build` and then `lake test` where
-its lakefile names a test driver. Every module here builds and passes its tests this way
-in a container that holds only its folder and `core/`, so nothing else is needed.
+A Rust crate runs `cargo test --locked`, and a Lean package runs `lake build` and then
+`lake test` where its lakefile names a test driver. Every module here builds and passes
+its tests this way in a container that holds only its folder and `core/`, so nothing else
+is needed.
 
 Installing a module, its binaries and the systemd unit or timer it runs under, and
 removing it again are in its folder's README.

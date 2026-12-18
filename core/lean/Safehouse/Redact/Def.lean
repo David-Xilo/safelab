@@ -24,6 +24,10 @@ structure AllowlistDef where
   allMustMatch : Bool
   /-- Whether the allowlist also constrains `paths` or `commits` (never present on text). -/
   hasPathOrCommit : Bool := false
+  /-- File-path allowlist regexes (`paths = [...]` in gitleaks format). -/
+  paths : Array String := #[]
+  /-- Whether the allowlist constrains git commits (`commits = [...]`). -/
+  hasCommit : Bool := false
   deriving Repr
 
 structure RuleDef where
@@ -36,6 +40,8 @@ structure RuleDef where
   /-- A rule on file paths: command lines and events have no file. -/
   hasPath : Bool
   allowlists : Array AllowlistDef
+  /-- Optional file-path regex (`path = "..."` in gitleaks format). -/
+  path : Option String := none
   deriving Repr
 
 structure RuleFile where

@@ -4,7 +4,7 @@ public import Safehouse.Contract
 public import Safehouse.Hash
 
 /-!
-`process_uid`: one name-based UUID for one run of one process, the formula of Go and Rust.
+`process_uid`: one name-based UUID for one run of one process, matching Rust's `id::process_uid`.
 -/
 
 @[expose] public section

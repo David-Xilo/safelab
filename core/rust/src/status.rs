@@ -37,6 +37,9 @@ pub struct DaemonStatus {
     /// What the daemon can see of its input; [`DaemonStatus::coverage_error`] checks it.
     #[serde(default, deserialize_with = "non_null")]
     pub coverage: Option<Vec<Signal>>,
+    /// Per-rule synthetic fixture recall; [`DaemonStatus::fixture_recall_error`] checks it.
+    #[serde(default, deserialize_with = "non_null")]
+    pub fixture_recall: Option<Vec<FixtureRecall>>,
     /// Keys this crate does not know, written back unchanged.
     #[serde(flatten)]
     #[cfg_attr(feature = "openapi", schema(additional_properties))]
@@ -59,6 +62,8 @@ impl_checked_wire!(DaemonStatus {
     ai,
     #[skip_if_none]
     coverage,
+    #[skip_if_none]
+    fixture_recall,
 });
 
 impl DaemonStatus {
@@ -78,6 +83,14 @@ impl DaemonStatus {
             self.reason.as_ref().and_then(|r| r.as_deref()),
             self.coverage.as_deref(),
         )
+    }
+
+    /// The fixture-recall clause, which the schema cannot check: rule keys are unique,
+    /// `fixtures >= 1`, and `fired <= fixtures`. `None` when it holds.
+    pub fn fixture_recall_error(&self) -> Option<String> {
+        self.fixture_recall
+            .as_deref()
+            .and_then(fixture_recall_error)
     }
 }
 
@@ -203,6 +216,9 @@ pub struct BatchStatus {
     /// [`BatchStatus::coverage_error`] checks it.
     #[serde(default, deserialize_with = "non_null")]
     pub coverage: Option<Vec<Signal>>,
+    /// Per-rule synthetic fixture recall; [`BatchStatus::fixture_recall_error`] checks it.
+    #[serde(default, deserialize_with = "non_null")]
+    pub fixture_recall: Option<Vec<FixtureRecall>>,
     /// Keys this crate does not know, written back unchanged.
     #[serde(flatten)]
     #[cfg_attr(feature = "openapi", schema(additional_properties))]
@@ -222,6 +238,8 @@ impl_checked_wire!(BatchStatus {
     rule_counts,
     #[skip_if_none]
     coverage,
+    #[skip_if_none]
+    fixture_recall,
 });
 
 impl BatchStatus {
@@ -241,6 +259,14 @@ impl BatchStatus {
             self.reason.as_ref().and_then(|r| r.as_deref()),
             self.coverage.as_deref(),
         )
+    }
+
+    /// The fixture-recall clause, which the schema cannot check: rule keys are unique,
+    /// `fixtures >= 1`, and `fired <= fixtures`. `None` when it holds.
+    pub fn fixture_recall_error(&self) -> Option<String> {
+        self.fixture_recall
+            .as_deref()
+            .and_then(fixture_recall_error)
     }
 }
 
@@ -395,6 +421,70 @@ fn coverage_error(
             return Some(format!(
                 "coverage: {} is over its limit but the reason does not name it",
                 s.name
+            ));
+        }
+    }
+    None
+}
+
+/// Synthetic fixture recall for one rule: how many of the rule's fixtures fired.
+/// `fixtures` is at least 1, `fired` is at most `fixtures`, and each `rule` appears
+/// at most once in a status's `fixture_recall` list ([`fixture_recall_error`] checks
+/// these cross-field rules). Holds rule keys, counts and optional UTC times only, never
+/// captured data.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FixtureRecall {
+    /// The rule key, `finding_info.analytic.uid`; unique in the list.
+    pub rule: String,
+    /// Synthetic fixtures for this rule that fired (`0..=fixtures`).
+    pub fired: u64,
+    /// Total synthetic fixtures run for this rule (`>= 1`).
+    pub fixtures: u64,
+    /// When these fixtures were checked (UTC RFC 3339 with `Z` suffix).
+    #[serde(default, deserialize_with = "non_null")]
+    pub checked_at: Option<String>,
+    /// Keys this crate does not know, written back unchanged.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "openapi", schema(additional_properties))]
+    pub extra: Map<String, Value>,
+}
+
+impl_checked_wire!(FixtureRecall {
+    rule,
+    fired,
+    fixtures,
+    #[skip_if_none]
+    checked_at,
+});
+
+impl FixtureRecall {
+    /// Recall ratio `fired / fixtures` in `[0.0, 1.0]`, or `None` when counts violate
+    /// the contract (`fixtures == 0` or `fired > fixtures`).
+    pub fn recall(&self) -> Option<f64> {
+        (self.fixtures > 0 && self.fired <= self.fixtures)
+            .then(|| self.fired as f64 / self.fixtures as f64)
+    }
+}
+
+/// The fixture-recall clause the schema cannot check: rule keys are unique, `fixtures >= 1`,
+/// and `fired <= fixtures`. Rule keys are schema-validated identifiers, never captured data.
+pub fn fixture_recall_error(rows: &[FixtureRecall]) -> Option<String> {
+    let mut seen: HashSet<&str> = HashSet::with_capacity(rows.len());
+    for row in rows {
+        if !seen.insert(row.rule.as_str()) {
+            return Some(format!("fixture_recall: {} is listed twice", row.rule));
+        }
+        if row.fixtures == 0 {
+            return Some(format!(
+                "fixture_recall: {} has fixtures 0 (minimum 1)",
+                row.rule
+            ));
+        }
+        if row.fired > row.fixtures {
+            return Some(format!(
+                "fixture_recall: {} has fired ({}) > fixtures ({})",
+                row.rule, row.fired, row.fixtures
             ));
         }
     }

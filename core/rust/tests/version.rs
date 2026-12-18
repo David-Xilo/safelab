@@ -18,14 +18,13 @@ fn first_between<'a>(text: &'a str, before: &str, after: &str) -> Option<&'a str
     Some(rest.split_once(after)?.0)
 }
 
-/// The release tag slots in `README.md` (`Current version:`, public `core/v` tag, Go `@v`,
+/// The release tag slots in `README.md` (`Current version:`, public `core/v` tag,
 /// Cargo `tag = "core/v`, Lake `@ "core/v`), without the leading `v`. Prose mentions of
 /// other versions (such as upstream rule sets) are not checked here.
-fn readme_tags(text: &str) -> [Option<&str>; 5] {
+fn readme_tags(text: &str) -> [Option<&str>; 4] {
     [
         first_between(text, "Current version: `v", "`"),
         first_between(text, "(tag `core/v", "`"),
-        first_between(text, "(`@v", "`"),
         first_between(text, "tag = \"core/v", "\""),
         first_between(text, "@ \"core/v", "\""),
     ]

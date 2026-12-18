@@ -1,0 +1,20 @@
+{
+  "contract_version": "0.1",
+  "module": "traffic-sniffer",
+  "version": "0.2.0",
+  "state": "ok",
+  "since": "2099-01-02T08:00:00Z",
+  "last_event_time": null,
+  "counts": {},
+  "drops": 0,
+  "queue_depth": 0,
+  "store": { "bytes": 0, "events": 0 },
+  "ai": { "mode": "off", "provider_state": "unused", "budget": null },
+  "fixture_recall": [
+    {
+      "rule": "sniff.download_and_execute",
+      "fired": 3,
+      "fixtures": 2
+    }
+  ]
+}

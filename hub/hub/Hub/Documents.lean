@@ -62,6 +62,7 @@ structure RuleDay where
   real : Nat := 0
   benign : Nat := 0
   precision : Option Float := none
+  fixtureRecall : Option Float := none
   opensAlone : Bool := false
   over : Array Budget := #[]
 
@@ -73,7 +74,10 @@ def RuleDay.json (r : RuleDay) : Json :=
     ("incidents_opened", .int r.incidentsOpened), ("real", .int r.real),
     ("benign", .int r.benign),
     ("precision", match r.precision with | some p => .float p | none => .null),
-    ("recall", .null), ("opens_alone", .bool r.opensAlone),
+    ("recall", match r.fixtureRecall with
+      | some v => if v.isFinite then .float v else .null
+      | none => .null),
+    ("opens_alone", .bool r.opensAlone),
     ("over", .arr (r.over.map (.str ·.word)))]
 
 structure ToLabel where

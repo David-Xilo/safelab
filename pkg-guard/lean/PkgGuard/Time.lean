@@ -26,6 +26,17 @@ def isZero (t : Time) : Bool := t.secs == -62135596800 && t.nanos == 0
 def after (a b : Time) : Bool :=
   a.secs > b.secs || (a.secs == b.secs && a.nanos > b.nanos)
 
+/-- Clamps `t` to `<= now` so a clock-skewed future timestamp never exceeds `now`. -/
+def clamp (t now : Time) : Time :=
+  if after t now then now else t
+
+theorem clamp_not_after (t now : Time) : after (clamp t now) now = false := by
+  unfold clamp
+  split
+  · simp [after]
+  · next h =>
+    cases ha : after t now <;> simp_all
+
 /-- Days since 1970-01-01 of a civil date (Hinnant's `days_from_civil`). -/
 def daysFromCivil (y : Int) (m d : Nat) : Int :=
   let y := if m ≤ 2 then y - 1 else y

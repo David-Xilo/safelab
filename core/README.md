@@ -8,30 +8,23 @@ every language:
 
 - the **module contract**: the event envelope, `status`, `healthz`, batch status, the
   manifest with its commands, attention items, runs, live streams and MCP tools, the
-  coverage signals that show a module gone blind, and the rule key and labels every
-  finding carries, with JSON Schemas and synthetic golden fixtures, in
-  [`contract/`](contract/README.md);
-- small **Go**, **Rust** and **Lean** packages for the code that modules would otherwise
-  copy.
+  coverage signals that show a module gone blind, per-rule synthetic `fixture_recall`, and
+  the rule key and labels every finding carries, with JSON Schemas and synthetic golden
+  fixtures, in [`contract/`](contract/README.md);
+- small **Rust** and **Lean** packages for the code that modules would otherwise copy.
 
 Using the packages is optional. A module in any language meets the contract through
 files, HTTP and schemas, and proves it against the fixtures here.
 
-Current version: `v0.24.0` (tag `core/v0.24.0` in the public repository). Contract version: `0.1`.
+Current version: `v0.25.0` (tag `core/v0.25.0` in the public repository). Contract version: `0.1`.
 
 ## What is here
 
 | Path | What |
 |---|---|
 | `contract/` | Contract README, `schemas/`, `fixtures/`; `cases/` (the documents each schema must accept and refuse); `conform.sh` (the conformance runner, over the fixtures and a module's read outputs); `rules/` (redaction rules, ours and gitleaks', with `cases.json`); `ocsf/` (OCSF 1.9.0 exports); `ids/` (`process-uid.json` cases) |
-| `contract` (Go) | `Version` and the embedded schemas and fixtures |
-| `go/ocsf` | OCSF envelope (`Product`, `Metadata`, `Device`, `NewUID`), Detection Finding 2004 with its rule key (`Analytic`), and the label words |
-| `go/batch`, `go/utc` | Batch status types, per-rule counts (`RuleTally`) and the coverage check (`CoverageError`); RFC 3339 UTC time |
-| `go/redact` | Redaction over `contract/rules/` (`Load`, `Text`, `IDs`) |
-| `go/peeruid` | Loopback peer and listener UID verification via `/proc/net/tcp{,6}` |
-| `go/schematest` | Schema checks for tests |
 | `rust/` | Crate `safehouse-core`: `attention`, `id`, `logcap`, `ocsf`, `jsonl`, `peer_uid`, `status`, `unix_peer`; features below |
-| `lean/` | Lake package `safehouse-core`, library `Safehouse`: `Status` (`status --json`, `healthz`, batch status with `rule_counts` and coverage), `Ocsf` (the envelope, Detection Finding 2004, labels, `remediation`), `Id` (`processUid`), `Redact` (`Redactor.load`, `text`, `ids`, `Redacted` outbound fields on `Attention`, `Ocsf` and `Status`), `Token` (`WriteToken.load`, `checkBearer`, the session cookie), `Attention` (the item, page and request, the bounds, the pager with its theorems), `LogCap` (the test helper for a module's log), `PeerUid` (loopback peer and listener UID verification via `/proc/net/tcp{,6}`), `UnixPeer` (`AF_UNIX` `SO_PEERCRED` peer UID/GID verification and `0750`/`0660` socket-path checks), `Schema` (JSON Schema derivation and verification from the Lean types) |
+| `lean/` | Lake package `safehouse-core`, library `Safehouse`: `Status` (`status --json`, `healthz`, batch status with `rule_counts`, coverage and `fixture_recall`), `Ocsf` (the envelope, Detection Finding 2004, labels, `remediation`), `Id` (`processUid`), `Regex` (PCRE2 `Match`/`findMatches`, Aho-Corasick `Ac`, compiled `PathFilter`), `Redact` (`Redactor.load`, `loadAll`, `scan`, `text`, `ids`, `globalPathFilter`, `Redacted` outbound fields on `Attention`, `Ocsf` and `Status`), `Token` (`WriteToken.load`, `checkBearer`, the session cookie), `Attention` (the item, page and request, the bounds, the pager with its theorems), `LogCap` (the test helper for a module's log), `PeerUid` (loopback peer and listener UID verification via `/proc/net/tcp{,6}`), `UnixPeer` (`AF_UNIX` `SO_PEERCRED` peer UID/GID verification and `0750`/`0660` socket-path checks), `Schema` (JSON Schema derivation, verification, and JSON Schema 2020-12 validation in `Schema.Validate`) |
 
 Rust features: `openapi` (utoipa `ToSchema` on the envelope and status types), `redact`
 (`redact::Redactor` over `contract/rules/`), `schema` (`schema::check` against
@@ -39,37 +32,6 @@ Rust features: `openapi` (utoipa `ToSchema` on the envelope and status types), `
 `write-token` (`token::WriteToken`: loads the local write token from a file only its
 owner can read, checks a write's `Authorization: Bearer` header in constant time, and
 signs and checks the console's HttpOnly, SameSite=Strict session cookie with it).
-
-## Using it from Go
-
-Go 1.27 or later. Inside the public repository, a module folder beside `core/` points at it
-with a `replace` in `go.mod`:
-
-```go
-replace github.com/David-Xilo/safelab/core => ../core
-```
-
-From a module in its own repository, fetch the core module at tag `core/v0.24.0` (`@v0.24.0`
-in `go.mod`, or `@latest` for the newest tag):
-
-```sh
-go get github.com/David-Xilo/safelab/core@latest
-```
-
-```go
-import (
-	"github.com/David-Xilo/safelab/core/go/ocsf"
-	"github.com/David-Xilo/safelab/core/go/redact"
-)
-```
-
-A private fork needs Go to skip the public proxy and checksum server, and git to reach
-GitHub with a credential:
-
-```sh
-go env -w 'GOPRIVATE=github.com/<owner>/*'   # quoted: zsh expands a bare *
-gh auth setup-git
-```
 
 ## Using it from Rust
 
@@ -87,7 +49,7 @@ From a module in its own repository, pin the public repository's URL and `core/v
 
 ```toml
 [dependencies]
-safehouse-core = { git = "https://github.com/<owner>/<repo>", tag = "core/v0.24.0", features = ["redact"] }
+safehouse-core = { git = "https://github.com/<owner>/<repo>", tag = "core/v0.25.0", features = ["redact"] }
 ```
 
 ```rust
@@ -113,7 +75,7 @@ From a module in its own repository, pin the public repository's URL, `core/vX.Y
 
 ```lean
 require «safehouse-core» from git
-  "https://github.com/<owner>/<repo>" @ "core/v0.24.0" / "core/lean"
+  "https://github.com/<owner>/<repo>" @ "core/v0.25.0" / "core/lean"
 ```
 
 ```lean
@@ -136,7 +98,7 @@ keys it does not know in `extra` and writes them back unchanged.
 ## Releases
 
 One release (`core/vX.Y.Z` in the public repository, or `vX.Y.Z` in a standalone checkout)
-releases the Go module, the Rust crate, the Lean package and the contract together. A change
+releases the Rust crate, the Lean package and the contract together. A change
 is tagged as the next minor once merged, or the next patch when the API is unchanged.
 `contract_version` changes only when the contract does: a breaking change raises it and
 lists what each module must change. [CHANGELOG.md](CHANGELOG.md) has one line per tag.
@@ -151,14 +113,11 @@ file the caller names and never print.
 ## Checks
 
 ```sh
-gofmt -l .        # prints nothing
-go vet ./...
-go test -race ./...
 (cd rust && cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --all-features)
 (cd lean && lake build && lake test && lake exe safehouseSchema --check)
 ```
 
-`contract/conform.sh [DIR]` runs the conformance checks alone, in Go and Rust: every
+`contract/conform.sh [DIR]` runs the conformance checks alone, in Lean and Rust: every
 fixture, and each read output in `DIR` named with its schema's prefix (contract README,
 "Conformance").
 

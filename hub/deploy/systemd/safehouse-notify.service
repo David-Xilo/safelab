@@ -1,16 +1,18 @@
 # Desktop-session user unit for safehouse-notify.
 # Activated by safehouse-notify.socket in the desktop session so User=safehouse never
 # touches the desktop D-Bus session bus. Accepts only SO_PEERCRED-verified connections
-# from User=safehouse (Group=safehouse), parses only fixed severity/count enums, and
-# invokes /usr/bin/notify-send (or /usr/bin/busctl) with fixed words and normal urgency.
+# from User=safehouse (Group=safehouse), parses only fixed severity/count enums (or exact
+# v1 ping), and invokes /usr/bin/busctl (or /usr/bin/notify-send via --backend) with
+# fixed words and normal urgency.
 [Unit]
 Description=safehouse desktop notification bridge
-Requires=safehouse-notify.socket
+BindsTo=safehouse-notify.socket
+PartOf=graphical-session.target
 After=safehouse-notify.socket
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/safehouse-hub-lean notify-daemon --allow-user safehouse --allow-group safehouse --backend /usr/bin/notify-send
+ExecStart=/usr/local/bin/safehouse-hub-lean notify-daemon --allow-user safehouse --allow-group safehouse --backend /usr/bin/busctl
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=yes
@@ -24,4 +26,4 @@ LimitCORE=0
 CoredumpFilter=0
 
 [Install]
-WantedBy=default.target
+Also=safehouse-notify.socket

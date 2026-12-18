@@ -1,6 +1,8 @@
 import Hub.Documents
 import Hub.Ocsf
+import Hub.Recall
 import Hub.Sqlite
+import Hub.Store
 import Hub.Time
 import Std.Data.HashMap
 
@@ -112,6 +114,7 @@ def evaluate (db : Db) (day : Day) (budgets : Budgets) (now : Ts) : IO Evaluatio
        GROUP BY module, rule"
     #[.text since.start.show, .text to] fun st => do
       return (← st.text 0, ← st.text 1, ← nat st 2, ← nat st 3)
+  let recalls := Recall.ratioMap (← Store.recalls db)
   let inOrder := rules.qsort fun a b =>
     a.module < b.module || (a.module == b.module && a.rule < b.rule)
   let mut done : Array RuleDay := #[]
@@ -130,7 +133,8 @@ def evaluate (db : Db) (day : Day) (budgets : Budgets) (now : Ts) : IO Evaluatio
     let labels := real + benign
     done := done.push { r with
       real, benign, over, opensAlone := budgets.alone real benign
-      precision := if labels > 0 then some (Float.ofNat real / Float.ofNat labels) else none }
+      precision := if labels > 0 then some (Float.ofNat real / Float.ofNat labels) else none
+      fixtureRecall := recalls[(r.module, r.rule)]? }
     let unlabelled ← rows db
       s!"SELECT uid FROM members WHERE module = ?1 AND rule = ?2
            AND {memberTime} >= ?3

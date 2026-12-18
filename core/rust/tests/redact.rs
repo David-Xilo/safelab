@@ -1,4 +1,4 @@
-//! The shared redaction cases (`contract/rules/cases.json`), which the Go loader runs
+//! The shared redaction cases (`contract/rules/cases.json`), which the Lean loader runs
 //! too. Secrets are generated here, so none is committed.
 
 use std::collections::BTreeMap;
@@ -71,7 +71,7 @@ fn shared_cases() {
         })
         .collect();
 
-    // Every case runs, as in Go and Lean, so one run shows every failing case.
+    // Every case runs, as in Lean, so one run shows every failing case.
     let mut failed = Vec::new();
     for (template, want_tmpl) in &cases.redacted {
         let input = fills

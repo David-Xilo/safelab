@@ -1,5 +1,8 @@
+import Lake.Toml.Load
 import Std.Async.TCP
 import Std.Data.HashMap
+import Safehouse.Schema
+import Safehouse.Schema.Validate
 import PkgGuard
 
 /-!
@@ -1650,7 +1653,7 @@ def unitSteps (c : Ctx) : IO Unit := do
   let data := home / ".local" / "share" / "pkg-guard"
   IO.FS.createDirAll home
   let env : Array (String × Option String) := #[("HOME", some home.toString), ("PATH", some home.toString),
-    ("XDG_CONFIG_HOME", some config.toString), ("XDG_DATA_HOME", none),
+    ("XDG_CONFIG_HOME", some config.toString), ("XDG_DATA_HOME", none), ("NVM_DIR", none),
     ("PKG_GUARD_UBUNTU_RELEASE", some ""), ("PKG_GUARD_OSV_URL", some c.fake.url),
     ("PKG_GUARD_KEV_URL", some s!"{c.fake.url}/kev/catalogue.json"), ("PKG_GUARD_TEST", none)]
   let unitFile ← lines ("../deploy/systemd/pkg-guard-update.service" : System.FilePath)
@@ -2745,6 +2748,921 @@ def cooldownSteps (c : Ctx) : IO Unit := do
   cooldownConfigAndIndexSteps c b now
   cooldownIndexAndMalSteps c b now
 
+/-! ## V: Direct Lean nvm global `node_modules` audit -/
+
+def nvmAuditSteps (c : Ctx) : IO Unit := do
+  let top := c.root / "nvm-audit"
+  let nvmRoot := top / "nvm"
+  let v20 := nvmRoot / "versions" / "node" / "v20.19.0" / "lib" / "node_modules"
+  let v22 := nvmRoot / "versions" / "node" / "v22.12.0" / "lib" / "node_modules"
+  writeAt (v20 / "pkg-guard-test-mal" / "package.json")
+    "{\"name\":\"pkg-guard-test-mal\",\"version\":\"1.0.0\"}\n"
+  writeAt (v20 / "@scope" / "pkg-guard-test-scoped" / "package.json")
+    "{\"name\":\"@scope/pkg-guard-test-scoped\",\"version\":\"2.0.0\"}\n"
+  writeAt (v20 / ".bin" / "pkg-guard-test-mal" / "package.json")
+    "{\"name\":\"pkg-guard-test-mal\",\"version\":\"9.9.9\"}\n"
+  writeAt (v20 / "meta-only" / "package.json") "{\"type\":\"module\"}\n"
+  -- Duplicate of pkg-guard-test-mal@1.0.0 in a second node version must be deduplicated.
+  writeAt (v22 / "pkg-guard-test-mal" / "package.json")
+    "{\"name\":\"pkg-guard-test-mal\",\"version\":\"1.0.0\"}\n"
+  writeAt (v22 / "pkg-guard-test-fine" / "package.json")
+    "{\"name\":\"pkg-guard-test-fine\",\"version\":\"1.0.0\"}\n"
+  -- Symlinks (version alias and symlinked package) must never be followed.
+  let _ ← IO.Process.output { cmd := "ln", args := #["-s", (nvmRoot / "versions" / "node" / "v22.12.0").toString,
+    (nvmRoot / "versions" / "node" / "current").toString] }
+  let externalPkg := top / "external-pkg"
+  writeAt (externalPkg / "package.json") "{\"name\":\"pkg-guard-test-hostmal\",\"version\":\"1.0.0\"}\n"
+  let _ ← IO.Process.output { cmd := "ln", args := #["-s", externalPkg.toString, (v22 / "linked-pkg").toString] }
+
+  let data := top / "data"
+  IO.FS.createDirAll (data / "runs")
+  IO.FS.writeFile (data / "index.tsv")
+    ("npm/@scope/pkg-guard-test-scoped\tMAL-2099-0802\t{\"versions\":[\"2.0.0\"]}\n" ++
+     "npm/pkg-guard-test-hostmal\tMAL-2099-0803\t{\"all\":true}\n" ++
+     "npm/pkg-guard-test-mal\tMAL-2099-0801\t{\"all\":true}\n")
+  IO.FS.writeFile (data / "advisories.tsv") ""
+  IO.FS.writeFile (data / "kev.txt") ""
+  IO.FS.writeFile (data / "index.meta.json") (metaAt (← Time.now).format)
+  let empty := top / "empty"
+  IO.FS.createDirAll empty
+
+  -- Run with NO `npm` binary available (missing-npm), mirroring systemd PATH.
+  let hs : Host.Settings := {
+    dpkgStatus := top / "missing-dpkg", kernelRelease := top / "missing-kernel",
+    goDirs := [], nvmDirs := [nvmRoot / "versions" / "node"],
+    uv := (top / "missing-uv").toString, npm := (top / "missing-npm").toString }
+  let code1 ← leanAudit c data [empty] hs
+  let fs1 ← auditFindings data
+  let r1 ← lastRun data
+  let att1 ← attentionItems data
+  let auditRaw ← if ← (data / "audit.json").pathExists then IO.FS.readFile (data / "audit.json") else pure ""
+  let evRaw ← if ← (data / "audit-events.jsonl").pathExists then IO.FS.readFile (data / "audit-events.jsonl") else pure ""
+  let attRaw := (Lean.Json.arr att1.toArray).compress
+  let noHostPath (s : String) : Bool :=
+    !has s nvmRoot.toString && !has s "versions/node" && !has s top.toString
+  check c "V: direct Lean nvm audit finds unscoped/scoped MAL without npm on PATH and leaks zero host paths"
+    (code1 == 0 && fs1.length == 2 &&
+     strAt r1 ["mode", "npm_global"] == "3" &&
+     (findingAt fs1 "host" "npm global" "pkg-guard-test-mal").isSome &&
+     (findingAt fs1 "host" "npm global" "@scope/pkg-guard-test-scoped").isSome &&
+     (findingAt fs1 "host" "npm global" "pkg-guard-test-hostmal").isNone &&
+     att1.length == 2 &&
+     noHostPath auditRaw && noHostPath evRaw && noHostPath attRaw)
+
+  -- Corrupt package.json fails the nvm source and keeps existing findings open (P21).
+  writeAt (v22 / "broken" / "package.json") "{"
+  let code2 ← leanAudit c data [empty] hs
+  let fs2 ← auditFindings data
+  let r2 ← lastRun data
+  check c "V: corrupt nvm package.json skips npm_global and holds open findings"
+    (code2 == 0 && strAt r2 ["mode", "npm_global"] == "skipped" && fs2.length == 2)
+
+  -- Removing broken and pkg-guard-test-mal closes only pkg-guard-test-mal.
+  IO.FS.removeDirAll (v22 / "broken")
+  IO.FS.removeDirAll (v20 / "pkg-guard-test-mal")
+  IO.FS.removeDirAll (v22 / "pkg-guard-test-mal")
+  let code3 ← leanAudit c data [empty] hs
+  let fs3 ← auditFindings data
+  let r3 ← lastRun data
+  check c "V: removing nvm global package resolves its finding cleanly"
+    (code3 == 0 && strAt r3 ["mode", "npm_global"] == "2" &&
+     strAt r3 ["mode", "resolved"] == "1" && fs3.length == 1 &&
+     (findingAt fs3 "host" "npm global" "@scope/pkg-guard-test-scoped").isSome)
+
+  -- Real-binary check: NVM_DIR with empty PATH (no npm executable) audits nvm directly.
+  let bin ← binary
+  let dataBin := top / "data-bin"
+  IO.FS.createDirAll (dataBin / "runs")
+  IO.FS.writeFile (dataBin / "index.tsv")
+    "npm/@scope/pkg-guard-test-scoped\tMAL-2099-0802\t{\"versions\":[\"2.0.0\"]}\n"
+  IO.FS.writeFile (dataBin / "advisories.tsv") ""
+  IO.FS.writeFile (dataBin / "kev.txt") ""
+  IO.FS.writeFile (dataBin / "index.meta.json") (metaAt (← Time.now).format)
+  let o ← IO.Process.output {
+    cmd := bin.toString,
+    args := #["audit", "--data", dataBin.toString, "--root", empty.toString],
+    env := #[("HOME", some (top / "no-home").toString), ("PATH", some empty.toString),
+             ("NVM_DIR", some nvmRoot.toString)] }
+  let rBin ← lastRun dataBin
+  check c "V: real binary audits NVM_DIR without npm on PATH"
+    (o.exitCode == 0 && strAt rBin ["mode", "npm_global"] == "2" &&
+     (← auditFindings dataBin).length == 1 && !has o.stdout nvmRoot.toString)
+
+/-! ## W: `fixture_recall` in `status --json` & contract schema validation -/
+
+private partial def tomlValueToJson : Lake.Toml.Value → Except String Lean.Json
+  | .string _ s => .ok (.str s)
+  | .integer _ n => .ok (Lean.Json.num (Lean.JsonNumber.fromInt n))
+  | .float _ x =>
+    match Lean.JsonNumber.fromFloat? x with
+    | .inr n => .ok (.num n)
+    | .inl _ => .error "non-finite float in TOML"
+  | .boolean _ b => .ok (.bool b)
+  | .dateTime _ dt => .ok (.str (toString dt))
+  | .array _ xs => .arr <$> xs.mapM tomlValueToJson
+  | .table' _ t => tomlTableToJson t
+where
+  tomlTableToJson (t : Lake.Toml.Table) : Except String Lean.Json := do
+    let pairs ← t.items.toList.mapM fun (k, v) => do
+      let key ← match k with
+        | .str .anonymous s => .ok s
+        | _ => .error "invalid TOML key"
+      return (key, ← tomlValueToJson v)
+    return Lean.Json.mkObj pairs
+
+private def parseTomlJson (fileName text : String) : IO (Except String Lean.Json) := do
+  let ictx := Lean.Parser.mkInputContext text fileName
+  match ← (Lake.Toml.loadToml ictx).toBaseIO with
+  | .error _ => return .error "not TOML"
+  | .ok table => return tomlValueToJson (.table' .missing table)
+
+def fixtureRecallSteps (c : Ctx) : IO Unit := do
+  let bin ← binary
+  let top := c.root / "recall"
+  let data := top / "data"
+  IO.FS.createDirAll (data / "runs")
+  IO.FS.writeFile (data / "index.meta.json") (metaAt (← Time.now).format)
+  let o ← IO.Process.output { cmd := bin.toString, args := #["status", "--json", "--data", data.toString] }
+  let parsed := Lean.Json.parse o.stdout
+  let batch := parsed >>= Lean.fromJson? (α := Safehouse.Status.Batch)
+  let schemaCompiled := Safehouse.Schema.Validate.compile Safehouse.Schema.batchStatusSchema
+  let schemaOk := match parsed, schemaCompiled with
+    | .ok doc, .ok sch => Safehouse.Schema.Validate.isValid sch doc
+    | _, _ => false
+  let recallOk := match batch with
+    | .ok b =>
+      match b.fixtureRecall with
+      | some rows =>
+        Safehouse.Status.fixtureRecallProblem rows == none &&
+          rows.size == 3 &&
+          rows.any (fun r => r.rule == Audit.ruleMalicious && r.fired == r.fixtures && 1 ≤ r.fixtures) &&
+          rows.any (fun r => r.rule == Audit.ruleVulnerable && r.fired == r.fixtures && 1 ≤ r.fixtures) &&
+          rows.any (fun r => r.rule == Observe.ruleInstalled && r.fired == r.fixtures && 1 ≤ r.fixtures) &&
+          rows.all (fun r => match r.checkedAt with | some t => t.endsWith "Z" | none => false)
+      | none => false
+    | .error _ => false
+  check c "W: status --json emits contract-valid fixture_recall passing v0.25.0 batch-status schema"
+    (o.exitCode == 0 && schemaOk && recallOk)
+
+  -- Validate safehouse.module.toml (including [commands.observe]) against core v0.25.0 manifest schema.
+  let coreSchemas := [
+    (".lake/packages/safehouse-core/contract/schemas/manifest.schema.json" : System.FilePath),
+    ("../../core/contract/schemas/manifest.schema.json" : System.FilePath)
+  ]
+  let mut manifestSchema? : Option System.FilePath := none
+  for p in coreSchemas do
+    if ← p.pathExists then manifestSchema? := some p; break
+  match manifestSchema? with
+  | none => check c "W: manifest.schema.json located" false
+  | some sp =>
+    let tomlText ← IO.FS.readFile "../safehouse.module.toml"
+    let manifestOk := match ← parseTomlJson "../safehouse.module.toml" tomlText,
+        Lean.Json.parse (← IO.FS.readFile sp) >>= Safehouse.Schema.Validate.compile with
+      | .ok doc, .ok sch => Safehouse.Schema.Validate.isValid sch doc
+      | _, _ => false
+    check c "W: safehouse.module.toml (with [commands.observe]) passes core v0.25.0 manifest.schema.json"
+      manifestOk
+
+/-! ## X: Split-UID shim-bypass watch (`observe`, `watch` over pinned `SO_PEERCRED` `AF_UNIX`, and systemd units) -/
+
+private def fakeWatchServerPy : String :=
+  "import http.server, json, os, socketserver, subprocess, sys, threading\n" ++
+  "sock_dir, mode, bin_path, data_dir, token, req_log, gw_log = sys.argv[1:8]\n" ++
+  "STOP_EV = threading.Event()\n" ++
+  "sniff_sock = os.path.join(sock_dir, 'sniff-api.sock')\n" ++
+  "gw_sock = os.path.join(sock_dir, 'gateway.sock')\n" ++
+  "PAIR_CODE = 'a' * 64\n" ++
+  "PROOF_HEX = 'b' * 64\n" ++
+  "COOKIE_VAL = 'v1.test.9999999999.deadbeef'\n" ++
+  "SHIM_UID = '11111111-1111-5111-8111-111111111111'\n" ++
+  "MAL_UID  = '22222222-2222-5222-8222-222222222222'\n" ++
+  "AGT_UID  = '33333333-3333-5333-8333-333333333333'\n" ++
+  "NPX_UID  = '44444444-4444-5444-8444-444444444444'\n" ++
+  "HUM_UID  = '55555555-5555-5555-8555-555555555555'\n" ++
+  "PAGE1 = [\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T10:00:01Z',\n" ++
+  "   'process': {'pid': 101, 'uid': SHIM_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'human'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T10:00:02Z',\n" ++
+  "   'process': {'pid': 102, 'uid': MAL_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install --registry=https://mirror.invalid/registry-path pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'program'}}},\n" ++
+  "]\n" ++
+  "PAGE2 = [\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T10:00:03Z',\n" ++
+  "   'process': {'pid': 103, 'uid': AGT_UID, 'file': {'path': '/usr/bin/python3'},\n" ++
+  "               'cmd_line': '/usr/bin/python3 -m pip install pkg-guard-test-fine==1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T10:00:04Z',\n" ++
+  "   'process': {'pid': 104, 'uid': NPX_UID, 'file': {'path': '/usr/bin/npx'},\n" ++
+  "               'cmd_line': 'npx -y pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'human'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2099-12-31T23:59:59Z',\n" ++
+  "   'process': {'pid': 105, 'uid': HUM_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-fine@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'human'}}},\n" ++
+  "]\n" ++
+  "PROCS = {\n" ++
+  "  SHIM_UID: [{'activity_id': 1, 'process': {'file': {'path': '/home/u/.local/lib/pkg-guard/bin/npm'}}},\n" ++
+  "             {'activity_id': 1, 'process': {'file': {'path': '/usr/bin/npm'}}}],\n" ++
+  "  MAL_UID:  [{'activity_id': 1, 'process': {'file': {'path': '/usr/bin/npm'}}}],\n" ++
+  "  AGT_UID:  [{'activity_id': 1, 'process': {'file': {'path': '/usr/bin/python3'}}}],\n" ++
+  "  NPX_UID:  [{'activity_id': 1, 'process': {'file': {'path': '/home/u/.local/lib/pkg-guard/bin/npm', 'path_truncated': True}}},\n" ++
+  "             {'activity_id': 1, 'process': {'file': {'path': '/usr/bin/npx'}}}],\n" ++
+  "  HUM_UID:  [{'activity_id': 1, 'process': {'file': {'path': '/usr/bin/npm'}}}],\n" ++
+  "}\n" ++
+  "SPOOF_UID    = '61111111-1111-5111-8111-111111111111'\n" ++
+  "NONADJ_UID   = '62222222-2222-5222-8222-222222222222'\n" ++
+  "LATER_UID    = '63333333-3333-5333-8333-333333333333'\n" ++
+  "REALSHIM_UID = '64444444-4444-5444-8444-444444444444'\n" ++
+  "SYSSHIM_UID  = '65555555-5555-5555-8555-555555555555'\n" ++
+  "CUSTOM_UID   = '66666666-6666-5666-8666-666666666666'\n" ++
+  "BYPASS_ITEMS = [\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:01Z',\n" ++
+  "   'process': {'pid': 201, 'uid': SPOOF_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:02Z',\n" ++
+  "   'process': {'pid': 202, 'uid': NONADJ_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:03Z',\n" ++
+  "   'process': {'pid': 203, 'uid': LATER_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:04Z',\n" ++
+  "   'process': {'pid': 204, 'uid': REALSHIM_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:05Z',\n" ++
+  "   'process': {'pid': 205, 'uid': SYSSHIM_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T11:00:06Z',\n" ++
+  "   'process': {'pid': 206, 'uid': CUSTOM_UID, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}},\n" ++
+  "]\n" ++
+  "PROCS.update({\n" ++
+  "  SPOOF_UID:    [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:00Z', 'process': {'file': {'path': '/tmp/x/pkg-guard'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:01Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "  NONADJ_UID:   [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:00Z', 'process': {'file': {'path': '/home/u/.local/lib/pkg-guard/bin/npm'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:01Z', 'process': {'file': {'path': '/usr/bin/env'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:02Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "  LATER_UID:    [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:00Z', 'process': {'file': {'path': '/home/u/.local/bin/pkg-guard'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:01Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm --version'}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:03Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "  REALSHIM_UID: [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:03Z', 'process': {'file': {'path': '/home/u/.local/lib/pkg-guard/bin/npm'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:04Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "  SYSSHIM_UID:  [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:04Z', 'process': {'file': {'path': '/usr/local/libexec/pkg-guard'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:05Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "  CUSTOM_UID:   [{'activity_id': 1, 'time_dt': '2026-12-17T11:00:05Z', 'process': {'file': {'path': '/opt/alice/.local/bin/pkg-guard'}}},\n" ++
+  "                 {'activity_id': 1, 'time_dt': '2026-12-17T11:00:06Z', 'process': {'file': {'path': '/usr/bin/npm'}, 'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'}}],\n" ++
+  "})\n" ++
+  "B_UIDS = [f'7{i}000000-0000-5000-8000-00000000000{i}' for i in range(1, 6)]\n" ++
+  "for u in B_UIDS:\n" ++
+  "  PROCS[u] = [{'activity_id': 1, 'process': {'file': {'path': '/usr/bin/npm'}}}]\n" ++
+  "SAME_MS_ITEMS = [\n" ++
+  "  {'activity_id': 1, 'time_dt': '2026-12-17T12:00:01Z',\n" ++
+  "   'process': {'pid': 300 + i, 'uid': u, 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}}\n" ++
+  "  for i, u in enumerate(B_UIDS)\n" ++
+  "]\n" ++
+  "BACKLOG_PAGES = {\n" ++
+  "  '':   ([{'activity_id': 1, 'time_dt': '2026-12-17T12:01:01Z',\n" ++
+  "           'process': {'pid': 401, 'uid': B_UIDS[0], 'file': {'path': '/usr/bin/npm'},\n" ++
+  "                       'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "           'unmapped': {'sniff': {'origin': 'agent'}}}], 'bp2'),\n" ++
+  "  'bp2': ([{'activity_id': 1, 'time_dt': '2026-12-17T12:01:02Z',\n" ++
+  "            'process': {'pid': 402, 'uid': B_UIDS[1], 'file': {'path': '/usr/bin/npm'},\n" ++
+  "                        'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "            'unmapped': {'sniff': {'origin': 'agent'}}}], 'bp3'),\n" ++
+  "  'bp3': ([{'activity_id': 1, 'time_dt': '2026-12-17T12:01:03Z',\n" ++
+  "            'process': {'pid': 403, 'uid': B_UIDS[2], 'file': {'path': '/usr/bin/npm'},\n" ++
+  "                        'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "            'unmapped': {'sniff': {'origin': 'agent'}}}], None),\n" ++
+  "}\n" ++
+  "ORDERED_3_ITEMS = [\n" ++
+  "  {'activity_id': 1, 'time_dt': f'2026-12-17T12:02:0{i+1}Z',\n" ++
+  "   'process': {'pid': 500 + i, 'uid': B_UIDS[i], 'file': {'path': '/usr/bin/npm'},\n" ++
+  "               'cmd_line': '/usr/bin/npm install pkg-guard-test-mal@1.0.0'},\n" ++
+  "   'unmapped': {'sniff': {'origin': 'agent'}}}\n" ++
+  "  for i in range(3)\n" ++
+  "]\n" ++
+  "class UnixServer(socketserver.ThreadingUnixStreamServer):\n" ++
+  "  allow_reuse_address = True\n" ++
+  "class SniffHandler(http.server.BaseHTTPRequestHandler):\n" ++
+  "  protocol_version = 'HTTP/1.1'\n" ++
+  "  def log_message(self, *a): pass\n" ++
+  "  def do_GET(self):\n" ++
+  "    with open(req_log, 'a') as f: f.write(self.path + '\\n')\n" ++
+  "    if self.headers.get('Authorization') != 'Bearer ' + token:\n" ++
+  "      self.send_response(401); self.send_header('Content-Length', '0'); self.end_headers(); return\n" ++
+  "    if self.path.startswith('/processes?'):\n" ++
+  "      if mode == 'quiet':\n" ++
+  "        doc = {'items': [], 'next_cursor': None}\n" ++
+  "      elif mode == 'shim_bypass':\n" ++
+  "        doc = {'items': BYPASS_ITEMS, 'next_cursor': None}\n" ++
+  "      elif mode == 'backlog_submits':\n" ++
+  "        doc = {'items': SAME_MS_ITEMS, 'next_cursor': None}\n" ++
+  "      elif mode == 'backlog_pages':\n" ++
+  "        cur = ''\n" ++
+  "        if 'cursor=bp2' in self.path: cur = 'bp2'\n" ++
+  "        elif 'cursor=bp3' in self.path: cur = 'bp3'\n" ++
+  "        its, nxt = BACKLOG_PAGES[cur]\n" ++
+  "        doc = {'items': its, 'next_cursor': nxt}\n" ++
+  "      elif mode == 'slow_page2':\n" ++
+  "        cur = ''\n" ++
+  "        if 'cursor=bp2' in self.path:\n" ++
+  "          STOP_EV.wait(2.0)\n" ++
+  "          if STOP_EV.is_set(): return\n" ++
+  "          cur = 'bp2'\n" ++
+  "        elif 'cursor=bp3' in self.path: cur = 'bp3'\n" ++
+  "        its, nxt = BACKLOG_PAGES[cur]\n" ++
+  "        doc = {'items': its, 'next_cursor': nxt}\n" ++
+  "      elif mode in ('backlog_lookups', 'fail_second', 'fail_second_ok', 'missing_index'):\n" ++
+  "        doc = {'items': ORDERED_3_ITEMS, 'next_cursor': None}\n" ++
+  "      elif 'cursor=p2' in self.path:\n" ++
+  "        doc = {'items': PAGE2, 'next_cursor': None}\n" ++
+  "      else:\n" ++
+  "        doc = {'items': PAGE1, 'next_cursor': 'p2'}\n" ++
+  "      raw = json.dumps(doc).encode()\n" ++
+  "      self.send_response(200); self.send_header('Content-Type', 'application/json')\n" ++
+  "      self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n" ++
+  "    elif self.path.startswith('/processes/'):\n" ++
+  "      uid = self.path.split('/processes/', 1)[1]\n" ++
+  "      if uid in PROCS:\n" ++
+  "        raw = json.dumps({'events': PROCS[uid]}).encode()\n" ++
+  "        self.send_response(200); self.send_header('Content-Type', 'application/json')\n" ++
+  "        self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n" ++
+  "      else:\n" ++
+  "        self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers()\n" ++
+  "    else:\n" ++
+  "      self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers()\n" ++
+  "class GwHandler(http.server.BaseHTTPRequestHandler):\n" ++
+  "  protocol_version = 'HTTP/1.1'\n" ++
+  "  def log_message(self, *a): pass\n" ++
+  "  def do_POST(self):\n" ++
+  "    n = int(self.headers.get('Content-Length', '0'))\n" ++
+  "    body = self.rfile.read(n) if n > 0 else b''\n" ++
+  "    with open(gw_log, 'a') as f: f.write(self.path + ' ' + body.decode('utf-8', 'replace') + '\\n')\n" ++
+  "    if self.path == '/pair':\n" ++
+  "      if self.headers.get('Authorization') != 'Bearer ' + token:\n" ++
+  "        self.send_response(401); self.send_header('Content-Length', '0'); self.end_headers(); return\n" ++
+  "      raw = json.dumps({'code': PAIR_CODE}).encode()\n" ++
+  "      self.send_response(200); self.send_header('Content-Type', 'application/json')\n" ++
+  "      self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n" ++
+  "    elif self.path == '/m/pkg-guard/commands/observe':\n" ++
+  "      if self.headers.get('Cookie') != 'safehouse_session=' + COOKIE_VAL or self.headers.get('X-Safehouse-Proof') != PROOF_HEX:\n" ++
+  "        self.send_response(401); self.send_header('Content-Length', '0'); self.end_headers(); return\n" ++
+  "      params = json.loads(body.decode())['params']\n" ++
+  "      if mode == 'fail_second' and params['process_uid'] == B_UIDS[1]:\n" ++
+  "        self.send_response(502); self.send_header('Content-Length', '0'); self.end_headers(); return\n" ++
+  "      cmd = [bin_path, 'observe', '--data', data_dir,\n" ++
+  "             '--process-uid', params['process_uid'], '--observed-at', params['observed_at'],\n" ++
+  "             '--tool', params['tool'], '--command', params['command'],\n" ++
+  "             '--package', params['package'], '--version', params['version'],\n" ++
+  "             '--origin', params['origin'], '--pid', params['pid']]\n" ++
+  "      res = subprocess.run(cmd, capture_output=True, text=True)\n" ++
+  "      if res.returncode != 0:\n" ++
+  "        self.send_response(502); self.send_header('Content-Length', '0'); self.end_headers(); return\n" ++
+  "      raw = json.dumps({'exit_code': 0, 'output': res.stdout}).encode()\n" ++
+  "      self.send_response(200); self.send_header('Content-Type', 'application/json')\n" ++
+  "      self.send_header('Content-Length', str(len(raw))); self.end_headers(); self.wfile.write(raw)\n" ++
+  "    else:\n" ++
+  "      self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers()\n" ++
+  "  def do_GET(self):\n" ++
+  "    with open(gw_log, 'a') as f: f.write(self.path + '\\n')\n" ++
+  "    if self.path == '/pair/' + PAIR_CODE:\n" ++
+  "      self.send_response(303)\n" ++
+  "      self.send_header('Set-Cookie', 'safehouse_session=' + COOKIE_VAL + '; HttpOnly; SameSite=Strict')\n" ++
+  "      self.send_header('Location', '/#proof=' + PROOF_HEX)\n" ++
+  "      self.send_header('Content-Length', '0')\n" ++
+  "      self.end_headers()\n" ++
+  "    else:\n" ++
+  "      self.send_response(404); self.send_header('Content-Length', '0'); self.end_headers()\n" ++
+  "s1 = UnixServer(sniff_sock, SniffHandler)\n" ++
+  "s2 = UnixServer(gw_sock, GwHandler)\n" ++
+  "os.chmod(sniff_sock, 0o660)\n" ++
+  "os.chmod(gw_sock, 0o660)\n" ++
+  "t1 = threading.Thread(target=s1.serve_forever, daemon=True)\n" ++
+  "t2 = threading.Thread(target=s2.serve_forever, daemon=True)\n" ++
+  "t1.start(); t2.start()\n" ++
+  "print('READY', flush=True)\n" ++
+  "sys.stdin.read()\n" ++
+  "STOP_EV.set()\n" ++
+  "s1.shutdown(); s2.shutdown()\n" ++
+  "s1.server_close(); s2.server_close()\n"
+
+def pkg19Steps (c : Ctx) : IO Unit := do
+  let bin ← binary
+  let top := c.root / "pkg19"
+  IO.FS.createDirAll top
+
+  -- 1. Shipped split-UID watch service and 15-min timer checks.
+  let svcLines ← lines ("../deploy/systemd/pkg-guard-watch.service" : System.FilePath)
+  let tmrLines ← lines ("../deploy/systemd/pkg-guard-watch.timer" : System.FilePath)
+  let kv (ls : List String) (k : String) : Option String :=
+    ls.findSome? fun l => if l.startsWith (k ++ "=") then some (l.drop (k.length + 1)).toString else none
+  check c "X: shipped pkg-guard-watch.{service,timer} enforce User=safehouse, ProtectHome=yes, AF_UNIX, 15min"
+    (kv svcLines "User" == some "safehouse" &&
+     kv svcLines "Group" == some "safehouse" &&
+     kv svcLines "Type" == some "oneshot" &&
+     kv svcLines "ExecStart" == some "/usr/local/libexec/pkg-guard watch" &&
+     kv svcLines "ProtectHome" == some "yes" &&
+     kv svcLines "ProtectSystem" == some "strict" &&
+     kv svcLines "RestrictAddressFamilies" == some "AF_UNIX" &&
+     kv svcLines "IPAddressDeny" == some "any" &&
+     kv svcLines "NoNewPrivileges" == some "yes" &&
+     kv svcLines "LimitCORE" == some "0" &&
+     kv svcLines "CoredumpFilter" == some "0" &&
+     kv svcLines "StateDirectory" == some "pkg-guard-watch" &&
+     kv svcLines "StateDirectoryMode" == some "0700" &&
+     kv tmrLines "OnUnitActiveSec" == some "15min")
+
+  -- 2. Direct `pkg-guard observe` CLI checks (OSV High, unpinned Medium, agent Medium, human ignored, dedupe, schema).
+  let obsData := top / "obs-data"
+  IO.FS.createDirAll obsData
+  IO.FS.writeFile (obsData / "index.tsv")
+    ("npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n" ++
+     "pypi/pkg-guard-test-pin\tMAL-2099-0902\t{\"versions\":[\"1.0.0\"]}\n")
+  IO.FS.writeFile (obsData / "index.meta.json") (metaAt (← Time.now).format)
+  IO.FS.writeFile (obsData / "test-records") "MAL-2099-0901\n"
+  let runObs (extra : Array String) : IO IO.Process.Output :=
+    IO.Process.output { cmd := bin.toString, args := #["observe", "--data", obsData.toString] ++ extra }
+  let oHigh ← runObs #[
+    "--process-uid", "aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa",
+    "--observed-at", "2026-12-17T10:00:00Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/pkg-guard-test-mal", "--version", "pin:1.0.0",
+    "--origin", "program", "--pid", "4242"]
+  let oDup ← runObs #[
+    "--process-uid", "aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa",
+    "--observed-at", "2026-12-17T10:00:00Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/pkg-guard-test-mal", "--version", "pin:1.0.0",
+    "--origin", "program", "--pid", "4242"]
+  let oUnp ← runObs #[
+    "--process-uid", "bbbbbbbb-bbbb-5bbb-8bbb-bbbbbbbbbbbb",
+    "--observed-at", "2026-12-17T10:00:01Z", "--tool", "pip", "--command", "install",
+    "--package", "pypi/pkg-guard-test-pin", "--version", "none",
+    "--origin", "human", "--pid", "4243"]
+  let oAgent ← runObs #[
+    "--process-uid", "cccccccc-cccc-5ccc-8ccc-cccccccccccc",
+    "--observed-at", "2026-12-17T10:00:02Z", "--tool", "pip3", "--command", "install",
+    "--package", "pypi/pkg-guard-test-fine", "--version", "pin:1.0.0",
+    "--origin", "agent", "--pid", "4244"]
+  let oHuman ← runObs #[
+    "--process-uid", "dddddddd-dddd-5ddd-8ddd-dddddddddddd",
+    "--observed-at", "2026-12-17T10:00:03Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/pkg-guard-test-fine", "--version", "pin:1.0.0",
+    "--origin", "human", "--pid", "4245"]
+  let oBadUrl ← runObs #[
+    "--process-uid", "eeeeeeee-eeee-5eee-8eee-eeeeeeeeeeee",
+    "--observed-at", "2026-12-17T10:00:04Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/https://mirror.invalid/a.tgz", "--version", "none",
+    "--origin", "agent", "--pid", "4246"]
+  let oBadVer ← runObs #[
+    "--process-uid", "eeeeeeee-eeee-5eee-8eee-eeeeeeeeeeee",
+    "--observed-at", "2026-12-17T10:00:04Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/pkg-guard-test-fine", "--version", "pin:https://mirror.invalid/a.tgz",
+    "--origin", "agent", "--pid", "4246"]
+  let oList ← IO.Process.output { cmd := bin.toString, args := #["list", "--json", "--data", obsData.toString] }
+  let listSchema ← IO.ofExcept ((Lean.Json.parse (← IO.FS.readFile "../docs/list.schema.json") >>=
+    Safehouse.Schema.Validate.compile).mapError IO.userError)
+  let listSchemaOk := match Lean.Json.parse oList.stdout with
+    | .ok doc => Safehouse.Schema.Validate.isValid listSchema doc
+    | .error _ => false
+  let obsFold ← Reads.readFold (Events.eventsPath obsData)
+  let obsRecs := Reads.installs obsFold
+  let obsAtt ← attentionItems obsData
+  let obsUid := (obsRecs.find? (·.processUid == "cccccccc-cccc-5ccc-8ccc-cccccccccccc")).map (·.uid) |>.getD ""
+  let accObs ← IO.Process.output { cmd := bin.toString, args := #["accept", "--reason", "reviewed", "--data", obsData.toString, obsUid] }
+  let reoObs ← IO.Process.output { cmd := bin.toString, args := #["reopen", "--data", obsData.toString, obsUid] }
+  check c "X: observe records High OSV, Medium unpinned, Medium agent unshimmed, ignores clean human, dedupes, validates list.schema.json"
+    (oHigh.exitCode == 0 && oHigh.stdout.startsWith "recorded pkg-" &&
+     oDup.exitCode == 0 && oDup.stdout.startsWith "duplicate pkg-" &&
+     oUnp.exitCode == 0 && oUnp.stdout.startsWith "recorded pkg-" &&
+     oAgent.exitCode == 0 && oAgent.stdout.startsWith "recorded pkg-" &&
+     oHuman.exitCode == 0 && oHuman.stdout.trimAscii.toString == "ignored" &&
+     oBadUrl.exitCode == 2 && oBadVer.exitCode == 2 &&
+     oList.exitCode == 0 && listSchemaOk &&
+     obsRecs.length == 3 &&
+     obsRecs.any (fun r => r.processUid == "aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa" && r.severity == 4 &&
+       r.count == 1 && r.rule == Observe.ruleInstalled && r.label == Safehouse.Ocsf.Label.test && r.action == "observed") &&
+     obsRecs.any (fun r => r.processUid == "bbbbbbbb-bbbb-5bbb-8bbb-bbbbbbbbbbbb" && r.severity == 3 &&
+       r.matchKind == .unpinned && r.action == "observed") &&
+     obsRecs.any (fun r => r.processUid == "cccccccc-cccc-5ccc-8ccc-cccccccccccc" && r.severity == 3 &&
+       r.matchKind == .miss && r.malIds.isEmpty && r.label.isEmpty && r.action == "observed") &&
+     obsAtt.length == 3 &&
+     obsAtt.all (fun i => strAt i ["kind"] == "pkg.installed" && strAt i ["rule"] == Observe.ruleInstalled &&
+       !(strAt i ["next_step"]).isEmpty) &&
+     accObs.exitCode == 0 && reoObs.exitCode == 0)
+
+  -- 2b. Unit checks for clamped observed_at, trusted shim paths & adjacency, and cursor resume state.
+  let nowUnit ← Time.now
+  let futureTime := (Time.parse? "2099-12-31T23:59:59Z").getD nowUnit
+  let pastTime := (Time.parse? "2026-12-17T10:00:00Z").getD nowUnit
+  let clampedFuture := Observe.eventTime futureTime nowUnit
+  let keptPast := Observe.eventTime pastTime nowUnit
+  let futureInp : Observe.Input := {
+    processUid := "ffffffff-ffff-5fff-8fff-ffffffffffff",
+    observedAt := futureTime, tool := "npm", command := "install",
+    eco := .npm, name := "pkg-guard-test-fine", requested := "1.0.0", exact := true,
+    origin := .agent, pid := 9001 }
+  let futureFinding := Observe.observedFinding "testhost" "01900000-0000-7000-8000-000000000001"
+    futureInp nowUnit .medium .miss [] false
+  let futureFold := Events.fold #[(Lean.toJson futureFinding).compress]
+  let futureCounts := Reads.ruleCounts [futureFold] nowUnit
+  let resumeSample : Watch.CursorState := {
+    lastTime := some pastTime,
+    resume := some {
+      since := "2026-12-17T09:50:00Z",
+      pos := { pageCursor := some "bp2", skipItems := 3, skipCands := 1 },
+      highWater := some pastTime } }
+  let partialSt := Watch.partialCursorState {} "2026-12-17T09:50:00Z"
+    { pageCursor := some "bp2", skipItems := 2, skipCands := 0 } (some futureTime) nowUnit
+  let clearedSt := Watch.completeCursorState resumeSample (some pastTime) nowUnit
+  check c "X: unit checks for observed_at clamping, trusted adjacent shim paths, and partial cursor state"
+    (!Time.after clampedFuture nowUnit && clampedFuture.secs == nowUnit.secs &&
+     keptPast.secs == pastTime.secs &&
+     futureCounts.any (fun r => r.rule == Observe.ruleInstalled && r.count == 1) &&
+     Watch.isShimPath "/usr/local/libexec/pkg-guard" &&
+     Watch.isShimPath "/home/alice/.local/bin/pkg-guard" &&
+     Watch.isShimPath "/home/alice/.local/lib/pkg-guard/bin/npm" &&
+     !Watch.isShimPath "/tmp/x/pkg-guard" &&
+     !Watch.isShimPath "/tmp/x/pkg-guard/bin/npm" &&
+     !Watch.isShimPath "pkg-guard" &&
+     !Watch.isShimPath "/home/../tmp/pkg-guard" &&
+     !Watch.isShimPath "/home/alice/.local/lib/pkg-guard/bin/unknown" &&
+     Watch.validShimRoot "/opt/alice" &&
+     !Watch.validShimRoot "/" && !Watch.validShimRoot "/opt/alice/" &&
+     !Watch.validShimRoot "opt/alice" && !Watch.validShimRoot "/opt/../tmp" &&
+     Watch.isShimPathWith (some "/opt/alice") "/opt/alice/.local/bin/pkg-guard" &&
+     !Watch.isShimPathWith (some "/opt/alice") "/home/alice/.local/bin/pkg-guard" &&
+     Watch.isPrecededByTrustedShim
+       #[{ exePath := "/home/u/.local/lib/pkg-guard/bin/npm" }, { exePath := "/usr/bin/npm" }]
+       { exePath := "/usr/bin/npm" } &&
+     !Watch.isPrecededByTrustedShim
+       #[{ exePath := "/tmp/x/pkg-guard" }, { exePath := "/usr/bin/npm" }]
+       { exePath := "/usr/bin/npm" } &&
+     !Watch.isPrecededByTrustedShim
+       #[{ exePath := "/home/u/.local/lib/pkg-guard/bin/npm" }, { exePath := "/usr/bin/env" },
+         { exePath := "/usr/bin/npm" }]
+       { exePath := "/usr/bin/npm" } &&
+     (Watch.parseCursorState resumeSample.toJson.compress).toOption == some resumeSample &&
+     (match partialSt.lastTime, partialSt.resume with
+       | some lt, some r => !Time.after lt nowUnit && r.pos.pageCursor == some "bp2" &&
+           r.pos.skipItems == 2 && (match r.highWater with | some hw => !Time.after hw nowUnit | none => false)
+       | _, _ => false) &&
+     (match clearedSt with | some st => st.resume.isNone && st.lastTime == some pastTime | none => false))
+
+  -- 2c. E2E `observe` with future-dated `observed_at` clamps time <= now and counts in `status --json` rule_counts.
+  let futData := top / "obs-future"
+  IO.FS.createDirAll futData
+  IO.FS.writeFile (futData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+  IO.FS.writeFile (futData / "index.meta.json") (metaAt (← Time.now).format)
+  let beforeFut ← Time.now
+  let oFut ← IO.Process.output {
+    cmd := bin.toString,
+    args := #["observe", "--data", futData.toString,
+      "--process-uid", "f1111111-1111-5111-8111-111111111111",
+      "--observed-at", "2099-12-31T23:59:59Z", "--tool", "npm", "--command", "install",
+      "--package", "npm/pkg-guard-test-mal", "--version", "pin:1.0.0",
+      "--origin", "program", "--pid", "4301"] }
+  let afterFut ← Time.now
+  let futRecs := Reads.installs (← Reads.readFold (Events.eventsPath futData))
+  let futTimeOk := match futRecs with
+    | [r] =>
+      match Time.parse? r.firstSeen with
+      | some ft =>
+        r.firstSeen != "2099-12-31T23:59:59Z" &&
+        !Time.after ft { afterFut with secs := afterFut.secs + 2 } &&
+        !Time.after beforeFut { ft with secs := ft.secs + 5 }
+      | none => false
+    | _ => false
+  let oFutStat ← IO.Process.output { cmd := bin.toString, args := #["status", "--json", "--data", futData.toString] }
+  let futRuleCountOk := match Lean.Json.parse oFutStat.stdout >>= Lean.fromJson? (α := Safehouse.Status.Batch) with
+    | .ok b =>
+      match b.ruleCounts with
+      | some rows => rows.any fun r => r.rule == Observe.ruleInstalled && r.count == 1
+      | none => false
+    | .error _ => false
+  check c "X: observe clamps future observed_at to <= now and status --json rule_counts counts it"
+    (oFut.exitCode == 0 && oFut.stdout.startsWith "recorded pkg-" && futTimeOk &&
+     oFutStat.exitCode == 0 && futRuleCountOk)
+
+  -- 2d. E2E `observe` fails closed (exit 1, zero host paths in stderr) when index.tsv is missing,
+  -- non-regular (directory, rejected by S_ISREG even under UID 0), unreadable (mode 0000 when non-root), or symlink.
+  let missData := top / "obs-missing-idx"
+  let unreadData := top / "obs-unread-idx"
+  let linkData := top / "obs-link-idx"
+  IO.FS.createDirAll missData
+  IO.FS.createDirAll (unreadData / "index.tsv")
+  IO.FS.createDirAll linkData
+  let _ ← IO.Process.output { cmd := "ln", args := #["-s", (obsData / "index.tsv").toString, (linkData / "index.tsv").toString] }
+  let obsCommonArgs : Array String := #[
+    "--process-uid", "f2222222-2222-5222-8222-222222222222",
+    "--observed-at", "2026-12-17T10:00:00Z", "--tool", "npm", "--command", "install",
+    "--package", "npm/pkg-guard-test-mal", "--version", "pin:1.0.0",
+    "--origin", "human", "--pid", "4302"]
+  let oMissIdx ← IO.Process.output { cmd := bin.toString, args := #["observe", "--data", missData.toString] ++ obsCommonArgs }
+  let oUnreadIdx ← IO.Process.output { cmd := bin.toString, args := #["observe", "--data", unreadData.toString] ++ obsCommonArgs }
+  let oLinkIdx ← IO.Process.output { cmd := bin.toString, args := #["observe", "--data", linkData.toString] ++ obsCommonArgs }
+  let unreadPermOk ← do
+    if (← Safehouse.UnixPeer.ownUid) == 0 then
+      pure true
+    else
+      let unreadPermData := top / "obs-unread-perm-idx"
+      IO.FS.createDirAll unreadPermData
+      let permIdx := unreadPermData / "index.tsv"
+      IO.FS.writeFile permIdx "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+      let _ ← IO.Process.output { cmd := "chmod", args := #["0000", permIdx.toString] }
+      try
+        let oUnreadPermIdx ← IO.Process.output { cmd := bin.toString, args := #["observe", "--data", unreadPermData.toString] ++ obsCommonArgs }
+        pure (oUnreadPermIdx.exitCode == 1 && has oUnreadPermIdx.stderr "unreadable" &&
+          !has oUnreadPermIdx.stderr top.toString &&
+          !(← (Events.eventsPath unreadPermData).pathExists))
+      finally
+        let _ ← IO.Process.output { cmd := "chmod", args := #["0600", permIdx.toString] }
+  check c "X: observe fails closed (exit 1, zero host paths) on missing, unreadable, or symlink index.tsv"
+    (oMissIdx.exitCode == 1 && has oMissIdx.stderr "missing" && !has oMissIdx.stderr top.toString &&
+     !(← (Events.eventsPath missData).pathExists) &&
+     oUnreadIdx.exitCode == 1 && has oUnreadIdx.stderr "unreadable" && !has oUnreadIdx.stderr top.toString &&
+     !(← (Events.eventsPath unreadData).pathExists) &&
+     unreadPermOk &&
+     oLinkIdx.exitCode == 1 && has oLinkIdx.stderr "unreadable" && !has oLinkIdx.stderr top.toString &&
+     !(← (Events.eventsPath linkData).pathExists))
+
+  -- 3. End-to-end `pkg-guard watch` over real pinned 0750/0660 AF_UNIX sockets + SO_PEERCRED + 0600 token.
+  -- Keep socket paths under /tmp to stay well below Linux's 107-byte sun_path limit.
+  let watchDir := top / "watch"
+  let mkTmp ← IO.Process.output { cmd := "mktemp", args := #["-d", "/tmp/pkg19.XXXXXX"] }
+  if mkTmp.exitCode != 0 then throw (IO.userError s!"mktemp failed: {mkTmp.stderr}")
+  let sockBase : System.FilePath := mkTmp.stdout.trimAscii.toString
+  let sockDir := sockBase / "a"
+  let sockDirQ := sockBase / "q"
+  let sockDirBad := sockBase / "b"
+  let watchData := watchDir / "data"
+  let stateFile := watchDir / "state" / "cursor.json"
+  let tokenFile := watchDir / "write.token"
+  let srvScript := watchDir / "fake_srv.py"
+  let reqLog := watchDir / "sniff.log"
+  let gwLog := watchDir / "gw.log"
+  IO.FS.createDirAll sockDir
+  IO.FS.createDirAll sockDirQ
+  IO.FS.createDirAll sockDirBad
+  IO.FS.createDirAll watchData
+  try
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0750", sockBase.toString, sockDir.toString, sockDirQ.toString, sockDirBad.toString] }
+    let fakeTok := String.ofList (List.replicate 44 'A')
+    IO.FS.writeFile tokenFile (fakeTok ++ "\n")
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0600", tokenFile.toString] }
+    IO.FS.writeFile (watchData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    IO.FS.writeFile (watchData / "index.meta.json") (metaAt (← Time.now).format)
+    IO.FS.writeFile srvScript fakeWatchServerPy
+
+    let startSrv (mode : String) (sDir dDir rLog gLog : System.FilePath) : IO (IO.Process.Child { stdin := .piped, stdout := .piped, stderr := .piped }) := do
+      IO.FS.createDirAll sDir
+      let _ ← IO.Process.output { cmd := "chmod", args := #["0750", sDir.toString] }
+      let child ← IO.Process.spawn {
+        cmd := "python3",
+        args := #[srvScript.toString, sDir.toString, mode, bin.toString, dDir.toString,
+                  fakeTok, rLog.toString, gLog.toString],
+        stdin := .piped, stdout := .piped, stderr := .piped }
+      let line ← child.stdout.getLine
+      if !line.startsWith "READY" then
+        let err ← child.stderr.readToEnd
+        throw (IO.userError s!"fake watch server failed to start: {err}")
+      return child
+
+    let stopSrv (srv : IO.Process.Child { stdin := .piped, stdout := .piped, stderr := .piped }) : IO Unit := do
+      let (_, srv) ← srv.takeStdin
+      let _ ← srv.wait
+
+    let runWatch (sDir stFile : System.FilePath) (extra : Array String := #[]) : IO IO.Process.Output :=
+      IO.Process.output {
+        cmd := bin.toString,
+        args := #["watch",
+          "--sniffer-socket", (sDir / "sniff-api.sock").toString,
+          "--gateway-socket", (sDir / "gateway.sock").toString,
+          "--token", tokenFile.toString,
+          "--state", stFile.toString] ++ extra }
+
+    let srv1 ← startSrv "active" sockDir watchData reqLog gwLog
+    let beforePass ← Time.now
+    let w1 ← runWatch sockDir stateFile
+    let afterPass ← Time.now
+    stopSrv srv1
+    let gwLogText ← if ← gwLog.pathExists then IO.FS.readFile gwLog else pure ""
+    let evLogText ← if ← (Events.eventsPath watchData).pathExists then IO.FS.readFile (Events.eventsPath watchData) else pure ""
+    let wFold ← Reads.readFold (Events.eventsPath watchData)
+    let wRecs := Reads.installs wFold
+    let cursorRaw ← if ← stateFile.pathExists then IO.FS.readFile stateFile else pure ""
+    let cursorTime? := (Lean.Json.parse cursorRaw).toOption.bind fun j =>
+      Time.parse? (Events.str j ["last_time"])
+    let cursorClamped := match cursorTime? with
+      | some ct => !Time.after ct { afterPass with secs := afterPass.secs + 2 } &&
+                   !Time.after beforePass { ct with secs := ct.secs + 5 }
+      | none => false
+    check c "X: watch polls AF_UNIX sniffer, skips shimmed, submits unshimmed/agent/npx via gateway, clamps cursor, leaks zero URLs"
+      (w1.exitCode == 0 && has w1.stdout "5 launches, 4 unshimmed installs, 4 submitted" &&
+       wRecs.length == 3 &&
+       wRecs.any (fun r => r.processUid == "22222222-2222-5222-8222-222222222222" && r.severity == 4) &&
+       wRecs.any (fun r => r.processUid == "33333333-3333-5333-8333-333333333333" && r.severity == 3 && r.malIds.isEmpty) &&
+       wRecs.any (fun r => r.processUid == "44444444-4444-5444-8444-444444444444" && r.severity == 4) &&
+       !wRecs.any (fun r => r.processUid == "11111111-1111-5111-8111-111111111111") &&
+       !has gwLogText "mirror.invalid" && !has gwLogText "registry-path" &&
+       !has evLogText "mirror.invalid" && !has evLogText "registry-path" &&
+       (← modeOf stateFile) == "600" && cursorClamped)
+
+    -- 4. Quiet pass makes ZERO calls to gateway.sock.
+    let reqLogQ := watchDir / "sniff-q.log"
+    let gwLogQ := watchDir / "gw-q.log"
+    let srvQ ← startSrv "quiet" sockDirQ watchData reqLogQ gwLogQ
+    let wQ ← runWatch sockDirQ stateFile
+    stopSrv srvQ
+    check c "X: quiet watch pass makes zero requests to gateway.sock"
+      (wQ.exitCode == 0 && !(← gwLogQ.pathExists))
+
+    -- 5. Widened socket directory mode (0777) and widened token mode (0644) refused before sending a byte.
+    let reqLogBad := watchDir / "sniff-bad.log"
+    let gwLogBad := watchDir / "gw-bad.log"
+    let srvBad ← startSrv "quiet" sockDirBad watchData reqLogBad gwLogBad
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0777", sockDirBad.toString] }
+    let wBadDir ← runWatch sockDirBad stateFile
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0750", sockDirBad.toString] }
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0644", tokenFile.toString] }
+    let wBadTok ← runWatch sockDirBad stateFile
+    let _ ← IO.Process.output { cmd := "chmod", args := #["0600", tokenFile.toString] }
+    stopSrv srvBad
+    check c "X: watch refuses 0777 socket dir and 0644 token file before sending a byte"
+      (wBadDir.exitCode == 1 && has wBadDir.stderr "0750" &&
+       wBadTok.exitCode == 1 && has wBadTok.stderr "mode" &&
+       !(← reqLogBad.pathExists) && !(← gwLogBad.pathExists))
+
+    -- 6. Finding 2 E2E: /tmp/x/pkg-guard spoof & non-adjacent earlier shim launches do NOT suppress;
+    -- genuine adjacent trusted shim launches & --shim-root DO suppress.
+    let bypassData := watchDir / "data-bypass"
+    let bypassDataCustom := watchDir / "data-bypass-custom"
+    IO.FS.createDirAll bypassData
+    IO.FS.createDirAll bypassDataCustom
+    IO.FS.writeFile (bypassData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    IO.FS.writeFile (bypassDataCustom / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvByp ← startSrv "shim_bypass" (sockBase / "y") bypassData (watchDir / "sniff-y.log") (watchDir / "gw-y.log")
+    let wByp ← runWatch (sockBase / "y") (watchDir / "state-y.json")
+    stopSrv srvByp
+    let bypRecs := Reads.installs (← Reads.readFold (Events.eventsPath bypassData))
+    let srvBypC ← startSrv "shim_bypass" (sockBase / "c") bypassDataCustom (watchDir / "sniff-c.log") (watchDir / "gw-c.log")
+    let wBypC ← runWatch (sockBase / "c") (watchDir / "state-c.json") #["--shim-root", "/opt/alice"]
+    let wBadRoot ← runWatch (sockBase / "c") (watchDir / "state-c2.json") #["--shim-root", "/tmp/../bad"]
+    stopSrv srvBypC
+    let bypCRecs := Reads.installs (← Reads.readFold (Events.eventsPath bypassDataCustom))
+    check c "X: spoofed /tmp/x/pkg-guard and non-adjacent shims do not suppress; adjacent trusted shims and --shim-root do"
+      (wByp.exitCode == 0 && bypRecs.length == 4 &&
+       bypRecs.any (·.processUid == "61111111-1111-5111-8111-111111111111") &&
+       bypRecs.any (·.processUid == "62222222-2222-5222-8222-222222222222") &&
+       bypRecs.any (·.processUid == "63333333-3333-5333-8333-333333333333") &&
+       bypRecs.any (·.processUid == "66666666-6666-5666-8666-666666666666") &&
+       !bypRecs.any (·.processUid == "64444444-4444-5444-8444-444444444444") &&
+       !bypRecs.any (·.processUid == "65555555-5555-5555-8555-555555555555") &&
+       wBypC.exitCode == 0 && bypCRecs.length == 4 &&
+       bypCRecs.any (·.processUid == "64444444-4444-5444-8444-444444444444") &&
+       !bypCRecs.any (·.processUid == "66666666-6666-5666-8666-666666666666") &&
+       !bypCRecs.any (·.processUid == "65555555-5555-5555-8555-555555555555") &&
+       wBadRoot.exitCode == 2)
+
+    -- 7. Finding 3 E2E: when observe fails closed on missing index.tsv, watch exits 1, does not advance cursor,
+    -- and retries + records once index.tsv is restored.
+    let noIdxData := watchDir / "data-noidx"
+    let noIdxState := watchDir / "state-noidx.json"
+    IO.FS.createDirAll noIdxData
+    let srvNoIdx ← startSrv "missing_index" (sockBase / "n") noIdxData (watchDir / "sniff-n.log") (watchDir / "gw-n.log")
+    let wNoIdx1 ← runWatch (sockBase / "n") noIdxState
+    let stateAfterFail ← noIdxState.pathExists
+    let evsAfterFail ← (Events.eventsPath noIdxData).pathExists
+    IO.FS.writeFile (noIdxData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let wNoIdx2 ← runWatch (sockBase / "n") noIdxState
+    stopSrv srvNoIdx
+    let noIdxRecs := Reads.installs (← Reads.readFold (Events.eventsPath noIdxData))
+    check c "X: watch fails without advancing cursor on missing index.tsv, then retries and records after restore"
+      (wNoIdx1.exitCode == 1 && !stateAfterFail && !evsAfterFail &&
+       wNoIdx2.exitCode == 0 && noIdxRecs.length == 3 && (← noIdxState.pathExists))
+
+    -- 8. Finding 1 E2E (a): backlog exceeding maxSubmits at the exact same timestamp drains cleanly across 3 passes.
+    let subData := watchDir / "data-sub"
+    let subState := watchDir / "state-sub.json"
+    IO.FS.createDirAll subData
+    IO.FS.writeFile (subData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvSub ← startSrv "backlog_submits" (sockBase / "s") subData (watchDir / "sniff-s.log") (watchDir / "gw-s.log")
+    let wSub1 ← runWatch (sockBase / "s") subState #["--max-submits", "2"]
+    let subSt1 := (Watch.parseCursorState (← IO.FS.readFile subState)).toOption
+    let wSub2 ← runWatch (sockBase / "s") subState #["--max-submits", "2"]
+    let subSt2 := (Watch.parseCursorState (← IO.FS.readFile subState)).toOption
+    let wSub3 ← runWatch (sockBase / "s") subState #["--max-submits", "2"]
+    let subSt3 := (Watch.parseCursorState (← IO.FS.readFile subState)).toOption
+    stopSrv srvSub
+    let subRecs := Reads.installs (← Reads.readFold (Events.eventsPath subData))
+    check c "X: maxSubmits backlog at identical timestamp drains across 3 passes without livelock or skips"
+      (wSub1.exitCode == 0 && has wSub1.stdout "watch partial (max_submits)" &&
+       wSub2.exitCode == 0 && has wSub2.stdout "watch partial (max_submits)" &&
+       wSub3.exitCode == 0 && has wSub3.stdout "watch ok:" &&
+       (subSt1.bind (·.resume)).isSome && (subSt2.bind (·.resume)).isSome &&
+       (subSt3.bind (·.resume)).isNone && subRecs.length == 5)
+
+    -- 9. Finding 1 E2E (b): backlog exceeding maxPages drains across 3 passes via persisted page_cursor.
+    let pgData := watchDir / "data-pg"
+    let pgState := watchDir / "state-pg.json"
+    IO.FS.createDirAll pgData
+    IO.FS.writeFile (pgData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvPg ← startSrv "backlog_pages" (sockBase / "p") pgData (watchDir / "sniff-p.log") (watchDir / "gw-p.log")
+    let wPg1 ← runWatch (sockBase / "p") pgState #["--max-pages", "1"]
+    let pgSt1 := (Watch.parseCursorState (← IO.FS.readFile pgState)).toOption
+    let wPg2 ← runWatch (sockBase / "p") pgState #["--max-pages", "1"]
+    let pgSt2 := (Watch.parseCursorState (← IO.FS.readFile pgState)).toOption
+    let wPg3 ← runWatch (sockBase / "p") pgState #["--max-pages", "1"]
+    let pgSt3 := (Watch.parseCursorState (← IO.FS.readFile pgState)).toOption
+    stopSrv srvPg
+    let pgRecs := Reads.installs (← Reads.readFold (Events.eventsPath pgData))
+    check c "X: maxPages backlog drains cleanly across 3 passes using persisted page_cursor"
+      (wPg1.exitCode == 0 && has wPg1.stdout "watch partial (max_pages)" &&
+       (pgSt1.bind (·.resume) |>.bind (·.pos.pageCursor)) == some "bp2" &&
+       wPg2.exitCode == 0 && has wPg2.stdout "watch partial (max_pages)" &&
+       (pgSt2.bind (·.resume) |>.bind (·.pos.pageCursor)) == some "bp3" &&
+       wPg3.exitCode == 0 && has wPg3.stdout "watch ok:" &&
+       (pgSt3.bind (·.resume)).isNone && pgRecs.length == 3)
+
+    -- 10. Finding 1 E2E (c): backlog exceeding maxLookups drains across 3 passes without re-looking up prior processes.
+    let lkData := watchDir / "data-lk"
+    let lkState := watchDir / "state-lk.json"
+    let lkReqLog := watchDir / "sniff-k.log"
+    IO.FS.createDirAll lkData
+    IO.FS.writeFile (lkData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvLk ← startSrv "backlog_lookups" (sockBase / "k") lkData lkReqLog (watchDir / "gw-k.log")
+    let wLk1 ← runWatch (sockBase / "k") lkState #["--max-lookups", "1"]
+    let wLk2 ← runWatch (sockBase / "k") lkState #["--max-lookups", "1"]
+    let wLk3 ← runWatch (sockBase / "k") lkState #["--max-lookups", "1"]
+    stopSrv srvLk
+    let lkSt3 := (Watch.parseCursorState (← IO.FS.readFile lkState)).toOption
+    let lkRecs := Reads.installs (← Reads.readFold (Events.eventsPath lkData))
+    let lkReqs ← lines lkReqLog
+    let procLookups := lkReqs.filter (·.startsWith "/processes/7")
+    check c "X: maxLookups backlog drains cleanly across 3 passes with exactly 1 lookup per process"
+      (wLk1.exitCode == 0 && has wLk1.stdout "watch partial (max_lookups)" &&
+       wLk2.exitCode == 0 && has wLk2.stdout "watch partial (max_lookups)" &&
+       wLk3.exitCode == 0 && has wLk3.stdout "watch ok:" &&
+       (lkSt3.bind (·.resume)).isNone && lkRecs.length == 3 && procLookups.length == 3)
+
+    -- 11. Finding 1 E2E (d): mid-batch submit failure persists strictly prior progress without advancing past
+    -- the failed candidate, and the next pass retries the failed candidate and finishes.
+    let failData := watchDir / "data-fail"
+    let failState := watchDir / "state-fail.json"
+    IO.FS.createDirAll failData
+    IO.FS.writeFile (failData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvFail1 ← startSrv "fail_second" (sockBase / "f1") failData (watchDir / "sniff-f1.log") (watchDir / "gw-f1.log")
+    let wFail1 ← runWatch (sockBase / "f1") failState
+    stopSrv srvFail1
+    let failSt1 := (Watch.parseCursorState (← IO.FS.readFile failState)).toOption
+    let failRecs1 := Reads.installs (← Reads.readFold (Events.eventsPath failData))
+    let srvFail2 ← startSrv "fail_second_ok" (sockBase / "f2") failData (watchDir / "sniff-f2.log") (watchDir / "gw-f2.log")
+    let wFail2 ← runWatch (sockBase / "f2") failState
+    stopSrv srvFail2
+    let failSt2 := (Watch.parseCursorState (← IO.FS.readFile failState)).toOption
+    let failRecs2 := Reads.installs (← Reads.readFold (Events.eventsPath failData))
+    let gwFail2Text ← IO.FS.readFile (watchDir / "gw-f2.log")
+    check c "X: mid-batch submit failure never advances past failed candidate and next pass retries it"
+      (wFail1.exitCode == 1 && failRecs1.length == 1 &&
+       failRecs1.any (·.processUid == "71000000-0000-5000-8000-000000000001") &&
+       (failSt1.bind (·.lastTime) |>.map Time.format) == some "2026-12-17T12:02:01Z" &&
+       (failSt1.bind (·.resume) |>.map (·.pos.skipItems)) == some 1 &&
+       wFail2.exitCode == 0 && has wFail2.stdout "watch ok:" &&
+       !has gwFail2Text "71000000-0000-5000-8000-000000000001" &&
+       (failSt2.bind (·.resume)).isNone &&
+       (failSt2.bind (·.lastTime) |>.map Time.format) == some "2026-12-17T12:02:03Z" &&
+       failRecs2.length == 3)
+
+    -- 12. Finding 1 E2E (e): time budget exceeded mid-sweep saves partial progress and next pass drains rest.
+    let budData := watchDir / "data-bud"
+    let budState := watchDir / "state-bud.json"
+    IO.FS.createDirAll budData
+    IO.FS.writeFile (budData / "index.tsv") "npm/pkg-guard-test-mal\tMAL-2099-0901\t{\"all\":true}\n"
+    let srvBud1 ← startSrv "slow_page2" (sockBase / "t1") budData (watchDir / "sniff-t1.log") (watchDir / "gw-t1.log")
+    let wBud1 ← runWatch (sockBase / "t1") budState #["--budget-secs", "2"]
+    stopSrv srvBud1
+    let budSt1 := (Watch.parseCursorState (← IO.FS.readFile budState)).toOption
+    let srvBud2 ← startSrv "backlog_pages" (sockBase / "t2") budData (watchDir / "sniff-t2.log") (watchDir / "gw-t2.log")
+    let wBud2 ← runWatch (sockBase / "t2") budState
+    stopSrv srvBud2
+    let budSt2 := (Watch.parseCursorState (← IO.FS.readFile budState)).toOption
+    let budRecs := Reads.installs (← Reads.readFold (Events.eventsPath budData))
+    check c "X: budget timeout saves partial progress at unfinished page and next pass completes drain"
+      (wBud1.exitCode == 0 && has wBud1.stdout "watch partial (budget)" &&
+       (budSt1.bind (·.resume) |>.bind (·.pos.pageCursor)) == some "bp2" &&
+       wBud2.exitCode == 0 && has wBud2.stdout "watch ok:" &&
+       (budSt2.bind (·.resume)).isNone && budRecs.length == 3)
+  finally
+    try IO.FS.removeDirAll sockBase catch _ => pure ()
+
 end PkgGuardTest
 
 open PkgGuardTest in
@@ -2768,6 +3686,9 @@ def main : IO UInt32 := do
     goBuildInfoSteps c
     listRuleLabelSteps c
     cooldownSteps c
+    nvmAuditSteps c
+    fixtureRecallSteps c
+    pkg19Steps c
   catch e => c.failures.modify (s!"threw: {e}" :: ·)
   let failed ← c.failures.get
   IO.FS.removeDirAll root

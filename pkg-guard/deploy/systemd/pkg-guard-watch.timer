@@ -1,0 +1,13 @@
+# pkg-guard shim-bypass watcher timer:
+# runs pkg-guard-watch.service every 15 minutes under User=safehouse.
+[Unit]
+Description=pkg-guard shim-bypass watcher, every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -332,6 +332,9 @@ private def Ingest.read (i : Ingest) (overview : Json) (now : Ts) (report : IO.R
     if name != Module.sniffer && declares module "findings" && (readName name module).isNone then
       report.modify fun r => { r with unmapped := r.unmapped.push name }
     try
+      if name != Module.hub then
+        let fixtureRecall := Recall.parseStatus? (module.field "status")
+        i.hold _ (Store.setRecall · name fixtureRecall now.show)
       if name == Module.sniffer then i.alerts now report
       else i.batch name module now report
     catch e =>

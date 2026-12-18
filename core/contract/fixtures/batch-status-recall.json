@@ -1,0 +1,28 @@
+{
+  "contract_version": "0.1",
+  "module": "pkg-guard",
+  "version": "0.4.0",
+  "state": "idle",
+  "last_run": {
+    "id": "2099-01-02T06-00-00Z",
+    "started": "2099-01-02T06:00:00Z",
+    "finished": "2099-01-02T06:00:04Z",
+    "outcome": "succeeded",
+    "cost_usd": null,
+    "record": "runs/2099-01-02T06-00-00Z.json"
+  },
+  "waiting": [],
+  "fixture_recall": [
+    {
+      "rule": "pkg.malicious_package",
+      "fired": 2,
+      "fixtures": 2,
+      "checked_at": "2099-01-02T06:00:00Z"
+    },
+    {
+      "rule": "pkg.vulnerable_package",
+      "fired": 1,
+      "fixtures": 2
+    }
+  ]
+}

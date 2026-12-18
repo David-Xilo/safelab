@@ -2,7 +2,7 @@
 
 Rule data for secret redaction, shared by every module that redacts command lines or
 text before it is stored off-line or leaves the machine. Each language loads the
-same files: Go through `go/redact`, Rust through the crate in `rust/` (`redact`).
+same files: Rust through the crate in `rust/` (`redact`), Lean through `Safehouse.Redact` in `lean/`.
 
 | File | What |
 |---|---|

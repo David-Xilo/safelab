@@ -1,0 +1,49 @@
+# pkg-guard shim-bypass watcher:
+# runs every 15 minutes as User=safehouse (ProtectHome=yes, RestrictAddressFamilies=AF_UNIX).
+# Reads /etc/safehouse/write.token (0600 safehouse:safehouse), polls /run/safehouse/sniff-api.sock
+# for package-manager launches that bypassed the pkg-guard PATH shims, and submits validated
+# package observations (never command lines, URLs, or host paths) via /run/safehouse/gateway.sock
+# -> safehouse-batch.socket (`[commands.observe]` -> user-session `pkg-guard observe`).
+[Unit]
+Description=pkg-guard: watch traffic-sniffer for unshimmed package installs (User=safehouse)
+Documentation=https://github.com/David-Xilo/safelab/pkg-guard
+After=sniff-api.service safehouse-gateway.service
+
+[Service]
+Type=oneshot
+User=safehouse
+Group=safehouse
+ExecStart=/usr/local/libexec/pkg-guard watch
+Environment=PATH=/usr/bin:/bin
+StateDirectory=pkg-guard-watch
+StateDirectoryMode=0700
+TimeoutStartSec=3min
+UMask=0077
+LimitCORE=0
+CoredumpFilter=0
+MemoryMax=128M
+MemorySwapMax=0
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM

@@ -566,6 +566,20 @@ def append (path : FilePath) (events : List Json) (cap : Nat := Safehouse.logCap
     if 0 < size && cap < size + data.utf8ByteSize then rotate path cap data.utf8ByteSize
     Net.appendSync path.toString data.toUTF8
 
+/-- Atomically checks under `LOCK_EX` whether `uid` is already present in the folded log and,
+only if absent, rotates if needed and appends `event`. Returns `true` when appended and `false`
+when deduplicated. -/
+def appendIfAbsent (path : FilePath) (uid : String) (event : Json)
+    (cap : Nat := Safehouse.logCapBytes) : IO Bool := do
+  let data := event.compress ++ "\n"
+  withLock path true do
+    let folded ← foldLogUnlocked path
+    if (folded.get? uid).isSome then return false
+    let size ← if ← path.pathExists then pure (← path.metadata).byteSize.toNat else pure 0
+    if 0 < size && cap < size + data.utf8ByteSize then rotate path cap data.utf8ByteSize
+    Net.appendSync path.toString data.toUTF8
+    return true
+
 /-! ## `accept` and `reopen` -/
 
 /-- An Update event from the event that set the finding's status: the same event with

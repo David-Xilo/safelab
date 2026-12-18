@@ -1,6 +1,9 @@
 import Lean.Data.Json.Parser
+import Std.Data.HashSet
 import PkgGuard.Lockfile
 import PkgGuard.GoBuildInfo
+import PkgGuard.Net
+import PkgGuard.Store
 
 /-!
 # The host sources
@@ -15,12 +18,14 @@ The software on the host outside project lockfiles, each source read whole or sk
   the toolchain's standard library, the main module and each dependency, a replacement in place
   of what it replaces;
 - the uv tools, through `uv tool list`;
-- the global npm packages, through `npm ls -g --json`.
+- the global npm packages, read directly in Lean from nvm's global `node_modules` directories
+  (`$NVM_DIR/versions/node/*/lib/node_modules`, else `~/.nvm/versions/node/*/lib/node_modules`,
+  without needing `npm` on systemd's `PATH`) and merged with `npm ls -g --json` when present.
 
 A source that is absent or cannot be read is skipped, never read as empty, so the audit keeps
 its findings open. The remaining external commands (`uv`, `npm`) run in `/` with the variables
 that keep them off the network (npm offline without its update check, uv offline). The parsers
-spell no ecosystem string.
+spell no ecosystem string, and no host path appears in findings or attention items.
 -/
 
 namespace PkgGuard.Host
@@ -33,15 +38,27 @@ structure Settings where
   dpkgStatus : FilePath := "/var/lib/dpkg/status"
   kernelRelease : FilePath := "/proc/sys/kernel/osrelease"
   goDirs : List FilePath := []
+  nvmDirs : List FilePath := []
   uv : String := "uv"
   npm : String := "npm"
 
 def Settings.ofEnv : IO Settings := do
-  match ← IO.getEnv "HOME" with
-  | some h =>
-    if h.isEmpty || !(h : FilePath).isAbsolute then return {}
-    return { goDirs := [(h : FilePath) / "go" / "bin", (h : FilePath) / ".local" / "bin"] }
-  | none => return {}
+  let home? ← IO.getEnv "HOME"
+  let homeDir : Option FilePath := home?.bind fun h =>
+    if h.isEmpty || !(h : FilePath).isAbsolute then none else some (h : FilePath)
+  let goDirs := match homeDir with
+    | some h => [h / "go" / "bin", h / ".local" / "bin"]
+    | none => []
+  let nvmDirs ← match ← IO.getEnv "NVM_DIR" with
+    | some d =>
+      if !d.isEmpty then
+        if (d : FilePath).isAbsolute then pure [(d : FilePath) / "versions" / "node"]
+        else pure []
+      else
+        pure (homeDir.map (· / ".nvm" / "versions" / "node") |>.toList)
+    | none =>
+      pure (homeDir.map (· / ".nvm" / "versions" / "node") |>.toList)
+  return { goDirs, nvmDirs }
 
 /-- The place a host package is reported at: `host` and the source, or a Go binary's directory
 and file name, as a lockfile's. -/
@@ -208,10 +225,25 @@ def quietEnv : Array (String × Option String) :=
     ("NPM_CONFIG_UPDATE_NOTIFIER", some "false"), ("UV_OFFLINE", some "1"),
     ("UV_NO_PROGRESS", some "1")]
 
-/-- A command's exit code and output, `none` when it cannot start. -/
+/-- Resolves `cmd` to an executable file (directly when it contains `/`, else along `PATH`),
+returning `none` when no executable is present so `runCommand` distinguishes an absent binary
+from a binary that ran and failed. -/
+def resolveCommand (cmd : String) : IO (Option String) := do
+  if cmd.isEmpty then return none
+  if cmd.contains '/' then
+    return if ← Net.executable cmd then some cmd else none
+  let some pathEnv ← IO.getEnv "PATH" | return none
+  for dir in pathEnv.splitOn ":" do
+    if dir.isEmpty then continue
+    let cand := ((dir : FilePath) / cmd).toString
+    if ← Net.executable cand then return some cand
+  return none
+
+/-- A command's exit code and output, `none` when it is absent or cannot start. -/
 def runCommand (cmd : String) (args : Array String) : IO (Option (UInt32 × String)) := do
+  let some resolved ← resolveCommand cmd | return none
   try
-    let out ← IO.Process.output { cmd, args, cwd := some "/", env := quietEnv }
+    let out ← IO.Process.output { cmd := resolved, args, cwd := some "/", env := quietEnv }
     return some (out.exitCode, out.stdout)
   catch _ => return none
 
@@ -272,8 +304,182 @@ def readUv (s : Settings) : IO Got := do
   | some (0, out) => return .ok (uvTools out)
   | some _ => return .error .failed
 
-def readNpm (s : Settings) : IO Got := do
-  match ← runCommand s.npm #["ls", "-g", "--json"] with
+/-- Maximum size of a global `package.json` read directly from nvm `node_modules` (1 MiB). -/
+def maxPackageJsonBytes : Nat := 1024 * 1024
+
+/-- Parses a global `node_modules/<pkg>/package.json` directly in Lean, enforcing JSON nesting
+depth and well-formed name/version checks. Returns `ok none` for metadata-less helper files
+missing `name` or `version`, and `error` on corrupt, deeply nested, or hostile files. -/
+def nvmPackageJson (text : String) : Except String (Option Pinned) :=
+  let s := if text.startsWith "\uFEFF" then (text.drop 1).toString else text
+  match Lockfile.shallow s with
+  | .error e => .error e
+  | .ok () =>
+    match Json.parse s with
+    | .error e => .error e
+    | .ok (.obj kv) =>
+      let j := Json.obj kv
+      match j.getObjValD "name", j.getObjValD "version" with
+      | .str name, .str version =>
+        if name.isEmpty || version.isEmpty then .ok none
+        else if wellFormed name version then .ok (some { eco := .npm, name, version })
+        else .error "package.json: hostile name or version"
+      | .null, _ | _, .null => .ok none
+      | _, _ => .error "package.json: name and version must be strings"
+    | .ok _ => .error "package.json: not an object"
+
+theorem nvmPackageJson_deep (text : String)
+    (hnoBom : text.startsWith "\uFEFF" = false)
+    (h : Lockfile.maxDepth < Lockfile.nesting text) :
+    ∃ e, nvmPackageJson text = .error e := by
+  have hle : ¬ (Lockfile.nesting text ≤ Lockfile.maxDepth) := Nat.not_le.mpr h
+  unfold nvmPackageJson
+  simp [hnoBom, Lockfile.shallow, hle]
+
+theorem nvmPackageJson_wellFormed (text : String) (p : Pinned)
+    (h : nvmPackageJson text = .ok (some p)) :
+    p.eco = .npm ∧ wellFormed p.name p.version = true := by
+  unfold nvmPackageJson at h
+  generalize (if text.startsWith "\uFEFF" then (text.drop 1).toString else text) = s at h
+  cases hs : Lockfile.shallow s with
+  | error e => simp [hs] at h
+  | ok u =>
+    simp only [hs] at h
+    cases hj : Json.parse s with
+    | error e => simp [hj] at h
+    | ok j =>
+      cases j with
+      | obj kv =>
+        simp only [hj] at h
+        split at h
+        · split at h
+          · simp at h
+          · split at h
+            · next hwf =>
+              simp only [Except.ok.injEq, Option.some.injEq] at h
+              rw [← h]
+              exact ⟨rfl, hwf⟩
+            · simp at h
+        · simp at h
+        · simp at h
+        · simp at h
+      | _ => simp [hj] at h
+
+/-- Deduplicates pinned packages by `(ecosystem/name, version)`, preserving first appearance. -/
+def dedupePinned (xs : List Pinned) : List Pinned :=
+  (xs.foldl (init := ((#[] : Array Pinned), ({} : Std.HashSet String))) fun (out, seen) p =>
+    let k := p.eco.key p.name ++ "\x00" ++ p.version
+    if seen.contains k then (out, seen) else (out.push p, seen.insert k)).1.toList
+
+/-- Combines direct nvm global `node_modules` results with `npm ls -g --json`. Any failing source
+propagates `.error .failed` so previously open findings never close prematurely; an absent `npm`
+binary on systemd `PATH` lets direct nvm inspection succeed on its own. -/
+def combineNpm (nvmGot cliGot : Got) : Got :=
+  match nvmGot, cliGot with
+  | .error .failed, _ | _, .error .failed => .error .failed
+  | .ok a, .ok b => .ok (dedupePinned (a ++ b))
+  | .ok a, .error .absent => .ok (dedupePinned a)
+  | .error .absent, .ok b => .ok (dedupePinned b)
+  | .error .absent, .error .absent => .error .absent
+
+theorem combineNpm_failed_left (cliGot : Got) :
+    combineNpm (.error .failed) cliGot = .error .failed := by
+  cases cliGot <;> rfl
+
+theorem combineNpm_failed_right (nvmGot : Got) :
+    combineNpm nvmGot (.error .failed) = .error .failed := by
+  cases nvmGot with
+  | ok _ => rfl
+  | error e => cases e <;> rfl
+
+theorem combineNpm_nvm_without_cli (pkgs : List Pinned) :
+    combineNpm (.ok pkgs) (.error .absent) = .ok (dedupePinned pkgs) := rfl
+
+#guard (nvmPackageJson "{\"name\":\"pkg-guard-test-mal\",\"version\":\"1.0.0\"}").toOption ==
+  some (some { eco := .npm, name := "pkg-guard-test-mal", version := "1.0.0" })
+#guard (nvmPackageJson "{\"name\":\"@scope/pkg-guard-test-mal\",\"version\":\"2.0.0\"}").toOption ==
+  some (some { eco := .npm, name := "@scope/pkg-guard-test-mal", version := "2.0.0" })
+#guard (nvmPackageJson "{\"type\":\"module\"}").toOption == some none
+#guard !(nvmPackageJson "{\"name\":\"evil\\tname\",\"version\":\"1.0.0\"}").isOk
+
+def readPackageJson (p : FilePath) : IO (Except Skip (Option Pinned)) := do
+  let some md ← (try some <$> p.symlinkMetadata catch _ => pure none) | return .ok none
+  if md.type != .file then return .ok none
+  try
+    let raw ← Store.readBinFileCapped p maxPackageJsonBytes
+    let some text := String.fromUTF8? raw | return .error .failed
+    match nvmPackageJson text with
+    | .ok opt => return .ok opt
+    | .error _ => return .error .failed
+  catch _ => return .error .failed
+
+/-- Scans one global `lib/node_modules` directory directly without following symlinks: both
+unscoped `<pkg>/package.json` and scoped `@<scope>/<pkg>/package.json`. -/
+def readNvmNodeModules (nm : FilePath) : IO (Except Skip (List Pinned)) := do
+  let some md ← (try some <$> nm.symlinkMetadata catch _ => pure none) | return .ok []
+  if md.type != .dir then return .ok []
+  let entries ← try nm.readDir catch _ => return .error .failed
+  let names := (entries.map (·.fileName)).qsort (· < ·)
+  let mut out : Array Pinned := #[]
+  for name in names do
+    if name.startsWith "." then continue
+    let p := nm / name
+    let some emd ← (try some <$> p.symlinkMetadata catch _ => pure none) | continue
+    if emd.type != .dir then continue
+    if name.startsWith "@" then
+      let subEntries ← try p.readDir catch _ => return .error .failed
+      let subNames := (subEntries.map (·.fileName)).qsort (· < ·)
+      for sub in subNames do
+        if sub.startsWith "." then continue
+        let sp := p / sub
+        let some smd ← (try some <$> sp.symlinkMetadata catch _ => pure none) | continue
+        if smd.type != .dir then continue
+        match ← readPackageJson (sp / "package.json") with
+        | .error e => return .error e
+        | .ok (some pkg) => out := out.push pkg
+        | .ok none => pure ()
+    else
+      match ← readPackageJson (p / "package.json") with
+      | .error e => return .error e
+      | .ok (some pkg) => out := out.push pkg
+      | .ok none => pure ()
+  return .ok out.toList
+
+/-- Scans one nvm `versions/node` root directly in Lean (`<ver>/lib/node_modules`). Skips symlinked
+version entries (such as a `current` alias) so symlinks are never traversed or double-counted. -/
+def readNvmDir (versionsNodeDir : FilePath) : IO Got := do
+  let some md ← (try some <$> versionsNodeDir.symlinkMetadata catch _ => pure none)
+    | return .error .absent
+  if md.type != .dir then
+    unless ← versionsNodeDir.isDir do return .error .absent
+  let entries ← try versionsNodeDir.readDir catch _ => return .error .failed
+  let names := (entries.map (·.fileName)).qsort (· < ·)
+  let mut out : Array Pinned := #[]
+  for ver in names do
+    if ver.startsWith "." then continue
+    let vp := versionsNodeDir / ver
+    let some vmd ← (try some <$> vp.symlinkMetadata catch _ => pure none) | continue
+    if vmd.type != .dir then continue
+    match ← readNvmNodeModules (vp / "lib" / "node_modules") with
+    | .error e => return .error e
+    | .ok pkgs => out := out ++ pkgs.toArray
+  return .ok (dedupePinned out.toList)
+
+def readNvmDirs (dirs : List FilePath) : IO Got := do
+  let mut found := false
+  let mut out : Array Pinned := #[]
+  for dir in dirs do
+    match ← readNvmDir dir with
+    | .error .absent => continue
+    | .error .failed => return .error .failed
+    | .ok pkgs =>
+      found := true
+      out := out ++ pkgs.toArray
+  if found then return .ok (dedupePinned out.toList)
+  else return .error .absent
+
+def readNpmCli (npm : String) : IO Got := do
+  match ← runCommand npm #["ls", "-g", "--json"] with
   | none => return .error .absent
   | some (code, out) =>
     match npmGlobal out with
@@ -281,5 +487,10 @@ def readNpm (s : Settings) : IO Got := do
     -- npm exits 1 on a problem it also reports in the JSON (a missing peer); an `error` key
     -- or no JSON is a failed read.
     | none => let _ := code; return .error .failed
+
+def readNpm (s : Settings) : IO Got := do
+  let nvm ← readNvmDirs s.nvmDirs
+  let cli ← readNpmCli s.npm
+  return combineNpm nvm cli
 
 end PkgGuard.Host

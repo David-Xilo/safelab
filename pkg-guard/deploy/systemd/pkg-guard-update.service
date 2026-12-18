@@ -20,7 +20,8 @@ ExecStart=-%h/.local/bin/pkg-guard update
 # The audit reads lockfiles under the directories listed in ~/.config/pkg-guard/audit-roots
 # (without that file it records a waiting status) and host sources: the running kernel and
 # dpkg packages, Go binaries in ~/go/bin and ~/.local/bin (read directly from ELF
-# .go.buildinfo), `uv tool list` and `npm ls -g --json` (offline). Absent tools are skipped
+# .go.buildinfo), nvm global node_modules (read directly in Lean without needing npm on PATH),
+# `uv tool list`, and `npm ls -g --json` when present (offline). Absent tools are skipped
 # and counted.
 Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
 ExecStart=%h/.local/bin/pkg-guard audit

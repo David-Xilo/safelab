@@ -14,9 +14,10 @@ says nothing twice.
 Delivery runs either via:
 - `--notify-socket`: an `AF_UNIX` bridge (`safehouse-notify` in the desktop session, plan D47)
   connected non-blockingly with a bounded timeout over a pinned directory/socket inode and verified
-  with `SO_PEERCRED`, carrying only the closed wire payload
-  `v1 <incidents> <none|high|critical|fatal> <health>\n` (at most 64 bytes) so the desktop-session
-  bridge formats all fixed prose itself and verifies `SO_PEERCRED` before reading any byte; or
+  with `SO_PEERCRED`, carrying only the closed wire lines
+  `v1 <incidents> <none|high|critical|fatal> <health>\n` or the reachability/readiness probe
+  `v1 ping\n` (at most 64 bytes, plan D48) so the desktop-session bridge formats all fixed prose
+  itself and verifies `SO_PEERCRED` before reading any byte; or
 - `--notifier`: a pluggable executable by absolute path (for tests and local runs), invoked with
   a cleared environment (`DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` only) and killed after 5 s.
 -/
@@ -107,6 +108,27 @@ def Payload.parse? (raw : String) : Option Payload := do
     let p : Payload := { incidents, severity, health }
     if p.valid then some p else none
   | _ => none
+
+/-- Closed reachability/readiness probe line accepted by `safehouse-notify` after `SO_PEERCRED`
+verification (plan D48). -/
+def pingLine : String := "v1 ping\n"
+
+/-- Closed wire request accepted by `safehouse-notify`: a typed notification payload or a
+reachability/readiness probe. -/
+inductive Request where
+  | notify (payload : Payload)
+  | ping
+deriving BEq, DecidableEq, Repr
+
+def Request.encode : Request → String
+  | .notify p => p.encode
+  | .ping => pingLine
+
+/-- Strictly parses a single newline-terminated wire line as either exact `v1 ping\n` or a closed
+`Payload` line. -/
+def Request.parse? (raw : String) : Option Request :=
+  if raw == pingLine then some .ping
+  else (Payload.parse? raw).map .notify
 
 def Record.json (r : Record) : Json :=
   .obj #[
@@ -241,6 +263,13 @@ def busctlArgs (p : Payload) : Array String :=
     "org.freedesktop.Notifications", "Notify", "susssasa{sv}i",
     "safehouse", "0", "", summary, body, "0", "1", "urgency", "y", "1", "-1"]
 
+/-- Arguments for `busctl --user` probing `org.freedesktop.Notifications.GetServerInformation`
+with zero UI popup to verify desktop notification readiness (plan D48). -/
+def busctlPingArgs : Array String :=
+  #["--user", "--timeout=5", "--", "call",
+    "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+    "org.freedesktop.Notifications", "GetServerInformation"]
+
 def backendArgs (program : String) (p : Payload) : Array String :=
   if isBusctl program then busctlArgs p else notifySendArgs p
 
@@ -287,34 +316,131 @@ def run (program : String) (args : Array String) : IO (Option String) := do
 /-- Timeout for connecting to the desktop-session `safehouse-notify` `AF_UNIX` socket. -/
 def connectTimeoutMs : UInt32 := 2000
 
+/-- Timeout for reading the `safehouse-notify` reply to a `v1 ping\n` probe: matches
+`notifyReadTimeoutMs` because a `busctl` backend runs `GetServerInformation` with a 5 s timeout
+(plan D48). -/
+def pingReadTimeoutMs : UInt32 := 7000
+
+/-- Timeout for reading the `safehouse-notify` reply to a notification payload. -/
+def notifyReadTimeoutMs : UInt32 := 7000
+
+/-- Outcome of one desktop notification delivery (`deliver` / `sendSocket`). -/
+inductive Outcome where
+  | ok
+  /-- Backend execution or bridge protocol reply failed (or `--notifier` failed): never cleared by
+  a non-readiness `ok\n` reply on a quiet-pass `v1 ping\n` probe (plan D41, D48). -/
+  | failed (reason : String)
+  /-- Connecting to, pinning, verifying `SO_PEERCRED` on, or talking over the `AF_UNIX` bridge
+  socket failed before the bridge returned a protocol reply (e.g. boot-race `ENOENT`). -/
+  | socketFailed (reason : String)
+deriving BEq, Repr
+
+/-- Outcome of one quiet-pass `v1 ping\n` probe against the `safehouse-notify` bridge (plan D48). -/
+inductive PingOutcome where
+  /-- Bridge verified D-Bus notification readiness (`ok ready\n`, `isBusctl` backend). -/
+  | okReady
+  /-- Bridge accepted `v1 ping\n` without probing the backend (`ok\n`, non-busctl backend). -/
+  | ok
+  /-- Bridge reported a backend or protocol failure (`err backend\n` or other non-ok reply). -/
+  | failed (reason : String)
+  /-- Connecting to, pinning, verifying `SO_PEERCRED` on, or talking over the socket failed. -/
+  | socketFailed (reason : String)
+deriving BEq, Repr
+
+def Outcome.failure? : Outcome → Option String
+  | .ok => none
+  | .failed why => some why
+  | .socketFailed why => some why
+
+def Outcome.isSocketFailure : Outcome → Bool
+  | .socketFailed _ => true
+  | _ => false
+
+/-- Whether a `.socket` target's latched failure since the last healthy state consists purely of
+socket/connect failures (never `err backend` and never `--notifier <program>`), allowing a
+non-busctl `ok\n` reply on `v1 ping\n` to clear `notifier failed` (plan D48). -/
+def nextSocketFailed (wasFailed wasSocketFailed : Bool) (outcome : Outcome) : Bool :=
+  outcome.isSocketFailure && (!wasFailed || wasSocketFailed)
+
+def Outcome.ofReply : Except String String → Outcome
+  | .ok "ok\n" => .ok
+  | .ok _ => .failed "the notification bridge reported failure"
+  | .error why => .socketFailed why
+
+def PingOutcome.ofReply : Except String String → PingOutcome
+  | .ok "ok ready\n" => .okReady
+  | .ok "ok\n" => .ok
+  | .ok _ => .failed "the notification bridge reported failure"
+  | .error why => .socketFailed why
+
+/-- Result of applying one quiet-pass `v1 ping\n` outcome to a latched `.socket` failure
+(plan D48). `log = some none` clears log dedup, `log = some (some why)` logs `why` when changed,
+and `log = none` leaves log dedup untouched (e.g. `ok\n` keeping a non-busctl `err backend`
+latched). -/
+structure PingStep where
+  stillFailed : Bool
+  socketFailed : Bool
+  log : Option (Option String) := none
+deriving BEq, Repr
+
+def afterPing (wasSocketFailed : Bool) : PingOutcome → PingStep
+  | .okReady =>
+    { stillFailed := false, socketFailed := false, log := some none }
+  | .ok =>
+    if wasSocketFailed then
+      { stillFailed := false, socketFailed := false, log := some none }
+    else
+      { stillFailed := true, socketFailed := false, log := none }
+  | .failed why =>
+    { stillFailed := true, socketFailed := false, log := some (some why) }
+  | .socketFailed why =>
+    { stillFailed := true, socketFailed := wasSocketFailed, log := some (some why) }
+
 /-- Pins the socket directory (no ancestor/leaf symlinks, `<= 0750`) and socket inode (`<= 0660`),
 then performs a non-blocking `connect()` bounded by `timeoutMs` (`c/unix.c`). -/
 @[extern "hub_unix_connect_verified"]
 private opaque connectVerifiedRaw (dir : @& String) (name : @& String)
     (dirUid dirGid sockUid sockGid timeoutMs : UInt32) : IO Hub.Unix.Stream
 
-/-- Sends a closed `Payload` over an `AF_UNIX` `safehouse-notify` socket after pinning the socket
-directory/inode, connecting non-blockingly within `connectTimeoutMs`, and verifying `SO_PEERCRED`. -/
-def sendSocket (path : String) (dirUid dirGid sockUid sockGid peerUid : Nat) (p : Payload) :
-    IO (Option String) := do
+/-- Pins the socket directory/inode, connects non-blockingly within `connectTimeoutMs`, verifies
+`SO_PEERCRED` against `peerUid`, writes one closed wire `Request`, and reads the single-line
+reply (`Except.error` on any transport/pinning/`SO_PEERCRED`/EOF failure, `Except.ok line` on a
+protocol reply). -/
+private def exchangeSocket (path : String) (dirUid dirGid sockUid sockGid peerUid : Nat)
+    (req : Request) (readTimeoutMs : UInt32) : IO (Except String String) := do
   let some (dir, name) := Hub.Unix.splitSocketPath path
-    | return some (toString Safehouse.UnixPeer.Error.invalidPath)
+    | return .error (toString Safehouse.UnixPeer.Error.invalidPath)
   if dirUid ≥ 2 ^ 32 || dirGid ≥ 2 ^ 32 || sockUid ≥ 2 ^ 32 || sockGid ≥ 2 ^ 32 then
-    return some (toString Safehouse.UnixPeer.Error.invalidPath)
+    return .error (toString Safehouse.UnixPeer.Error.invalidPath)
   try
     let stream ← connectVerifiedRaw dir name
       dirUid.toUInt32 dirGid.toUInt32 sockUid.toUInt32 sockGid.toUInt32 connectTimeoutMs
     Hub.Unix.withStream stream fun fd => do
       match ← Safehouse.UnixPeer.checkPeerUidFd fd peerUid with
-      | .error err => return some (toString err)
+      | .error err => return .error (toString err)
       | .ok _ => pure ()
-      Hub.Unix.fdWrite fd p.encode.toUTF8 2000
-      match ← Hub.Unix.readLine fd maxLineBytes 7000 with
-      | some "ok\n" => return none
-      | some _ => return some "the notification bridge reported failure"
-      | none => return some "the notification bridge closed without replying"
+      Hub.Unix.fdWrite fd req.encode.toUTF8 2000
+      match ← Hub.Unix.readLine fd maxLineBytes readTimeoutMs with
+      | some line => return .ok line
+      | none => return .error "the notification bridge closed without replying"
   catch e =>
-    return some s!"notification socket failed: {e}"
+    return .error s!"notification socket failed: {e}"
+
+/-- Sends a closed `Payload` over an `AF_UNIX` `safehouse-notify` socket after pinning the socket
+directory/inode, connecting non-blockingly within `connectTimeoutMs`, and verifying `SO_PEERCRED`. -/
+def sendSocket (path : String) (dirUid dirGid sockUid sockGid peerUid : Nat) (p : Payload) :
+    IO Outcome :=
+  Outcome.ofReply <$>
+    exchangeSocket path dirUid dirGid sockUid sockGid peerUid (.notify p) notifyReadTimeoutMs
+
+/-- Probes an `AF_UNIX` `safehouse-notify` socket with `v1 ping\n` using the same directory/inode
+pinning, non-blocking connect, and `SO_PEERCRED` verification as `sendSocket`. Under a `busctl`
+backend, `safehouse-notify` probes `org.freedesktop.Notifications.GetServerInformation`
+(`ok ready\n` or `err backend\n`, zero UI popup); under non-busctl backends it replies `ok\n`
+without invoking the backend (plan D48). -/
+def pingSocket (path : String) (dirUid dirGid sockUid sockGid peerUid : Nat) : IO PingOutcome :=
+  PingOutcome.ofReply <$>
+    exchangeSocket path dirUid dirGid sockUid sockGid peerUid .ping pingReadTimeoutMs
 
 /-- Delivery target for the hub's desktop notifications: pluggable binary or `AF_UNIX` bridge. -/
 inductive Target where
@@ -328,6 +454,10 @@ structure Notifier where
   record : IO.Ref Record
   /-- The last failure the log said, so it says each once until it changes. -/
   said : IO.Ref (Option String)
+  /-- Whether every desktop notification failure since the last healthy state was a `.socket`
+  transport/connect failure (never `err backend` and never `--notifier <program>`), making the
+  latched failure eligible for quiet-pass `v1 ping\n` recovery (plan D48). -/
+  socketFailed : IO.Ref Bool
 
 private def Notifier.say (n : Notifier) (failure : Option String) : IO Unit := do
   if (← n.said.get) != failure then
@@ -343,16 +473,26 @@ def Notifier.start (target : Target) (dir : System.FilePath) (db : Db) : IO Noti
       s!"safehouse-hub: notifications: open incidents at High or above taken as notified: {record.incidents.size}"
     try save dir record
     catch e => IO.eprintln s!"safehouse-hub: notifications: the record was not saved: {e}"
-  return { target, dir, record := ← IO.mkRef record, said := ← IO.mkRef none }
+  return {
+    target, dir, record := ← IO.mkRef record, said := ← IO.mkRef none
+    socketFailed := ← IO.mkRef false }
 
-private def deliver (target : Target) (p : Payload) : IO (Option String) :=
+private def deliver (target : Target) (p : Payload) : IO Outcome :=
   match target with
-  | .program path => run path (backendArgs path p)
+  | .program path => do
+    match ← run path (backendArgs path p) with
+    | none => return .ok
+    | some why => return .failed why
   | .socket path dirUid dirGid sockUid sockGid peerUid =>
     sendSocket path dirUid dirGid sockUid sockGid peerUid p
 
 /-- After a pass: one notification for what is new, its outcome on `/status` and `/attention`,
-and the record. Nothing new sends nothing and leaves the notifier's item as the last run left it. -/
+and the record. Nothing new sends nothing and leaves the notifier's item as the last run left it,
+except that while `health.notifier` is set on a `.socket` target, quiet passes probe `v1 ping\n`:
+`ok ready\n` (from a `busctl` backend's `GetServerInformation` check) clears `notifier failed`
+regardless of `socketFailed`, `ok\n` (from a non-busctl backend) clears it only when
+`socketFailed` is true, and any failure stays degraded (clearing `socketFailed` to `false` on
+`err backend`, plan D48). -/
 def Notifier.pass (n : Notifier) (store : Std.Mutex Db) (health : IO.Ref Health.State) (now : Ts) :
     IO Unit := do
   let mut incidents := #[]
@@ -364,13 +504,32 @@ def Notifier.pass (n : Notifier) (store : Std.Mutex Db) (health : IO.Ref Health.
   let record := (← n.record.get).fresh now
   let items := (← health.get).notifiable
   let news := record.news incidents items
-  let failure ← match Payload.ofNews news with
-    | none => pure none
-    | some payload => deliver n.target payload
-  if !news.none then
+  let mut delivered := true
+  match Payload.ofNews news with
+  | some payload =>
+    let wasFailed := (← health.get).notifier.isSome
+    let wasSocketFailed ← n.socketFailed.get
+    let outcome ← deliver n.target payload
+    let failure := outcome.failure?
+    delivered := failure.isNone
     health.modify (·.notified failure.isSome now)
-  n.say (failure.map (s!"the desktop notifier failed, tried again next pass: {·}"))
-  let next := record.after incidents items failure.isNone now
+    n.socketFailed.set (nextSocketFailed wasFailed wasSocketFailed outcome)
+    n.say (failure.map (s!"the desktop notifier failed, tried again next pass: {·}"))
+  | none =>
+    if (← health.get).notifier.isSome then
+      if let .socket path dirUid dirGid sockUid sockGid peerUid := n.target then
+        let step := afterPing (← n.socketFailed.get)
+          (← pingSocket path dirUid dirGid sockUid sockGid peerUid)
+        if !step.stillFailed then
+          health.modify (·.notified false now)
+        n.socketFailed.set step.socketFailed
+        if let some failure := step.log then
+          n.say (failure.map (s!"the desktop notifier failed, tried again next pass: {·}"))
+      else
+        n.say none
+    else
+      n.say none
+  let next := record.after incidents items delivered now
   if next != (← n.record.get) then
     n.record.set next
     try save n.dir next
@@ -380,8 +539,10 @@ private def replyLine (fd : UInt32) (line : String) : IO Unit := do
   try Hub.Unix.fdWrite fd line.toUTF8 1000 catch _ => pure ()
 
 /-- Serves the desktop-session `safehouse-notify` bridge on `listener`: checks `SO_PEERCRED`
-against `policy` before reading any byte, parses only closed `Payload` lines, and invokes
-`backend` with fixed words and normal urgency in a cleared environment. -/
+against `policy` before reading any byte, accepts only exact `v1 ping\n` (when `isBusctl backend`,
+running `busctlPingArgs` to reply `ok ready\n` or `err backend\n`; otherwise replying `ok\n`
+without running `backend`) or closed `Payload` lines, and invokes `backend` with fixed words and
+normal urgency in a cleared environment. -/
 def serveDaemon (listener : Hub.Unix.Listener) (policy : Policy) (backend : String) : IO Unit := do
   IO.eprintln "safehouse-notify: ready"
   repeat
@@ -394,10 +555,19 @@ def serveDaemon (listener : Hub.Unix.Listener) (policy : Policy) (backend : Stri
           return ()
         | .ok _ => pure ()
         let line ← try Hub.Unix.readLine fd maxLineBytes 2000 catch _ => pure none
-        match line.bind Payload.parse? with
+        match line.bind Request.parse? with
         | none =>
           replyLine fd "err invalid\n"
-        | some payload =>
+        | some .ping =>
+          if isBusctl backend then
+            match ← run backend busctlPingArgs with
+            | none => replyLine fd "ok ready\n"
+            | some why =>
+              IO.eprintln s!"safehouse-notify: ping backend failed: {why}"
+              replyLine fd "err backend\n"
+          else
+            replyLine fd "ok\n"
+        | some (.notify payload) =>
           match ← run backend (backendArgs backend payload) with
           | none => replyLine fd "ok\n"
           | some why =>
@@ -412,6 +582,42 @@ def serveDaemon (listener : Hub.Unix.Listener) (policy : Policy) (backend : Stri
     some { incidents := 0, severity := none, health := 3 }
   && ["v1 0 none 0\n", "v1 1 high 0", "v1 1 high 0\r\n", "v1 01 high 0\n",
     "v1 1000000 high 0\n"].all fun s => (Payload.parse? s).isNone
+#guard Request.parse? pingLine == some .ping
+  && Request.parse? (Request.encode .ping) == some .ping
+  && Request.parse? (Request.encode (.notify { incidents := 1, severity := some .high, health := 0 })) ==
+    some (.notify { incidents := 1, severity := some .high, health := 0 })
+  && ["v1 ping", "v1 ping\r\n", "v1 ping extra\n", "v1 ping \n", " v1 ping\n",
+    "v1  ping\n", "v1 PING\n", "v1 ping\x00\n"].all fun s => (Request.parse? s).isNone
+#guard isBusctl "/usr/bin/busctl" && isBusctl "busctl"
+  && !isBusctl "/usr/bin/notify-send" && !isBusctl "/usr/bin/mybusctl"
+  && busctlPingArgs ==
+    #["--user", "--timeout=5", "--", "call",
+      "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+      "org.freedesktop.Notifications", "GetServerInformation"]
+#guard Outcome.ofReply (.ok "ok\n") == .ok
+  && Outcome.ofReply (.ok "ok ready\n") == .failed "the notification bridge reported failure"
+  && Outcome.ofReply (.ok "err backend\n") == .failed "the notification bridge reported failure"
+  && Outcome.ofReply (.error "enoent") == .socketFailed "enoent"
+  && PingOutcome.ofReply (.ok "ok ready\n") == .okReady
+  && PingOutcome.ofReply (.ok "ok\n") == .ok
+  && PingOutcome.ofReply (.ok "ok ready \n") == .failed "the notification bridge reported failure"
+  && PingOutcome.ofReply (.ok "err backend\n") == .failed "the notification bridge reported failure"
+  && PingOutcome.ofReply (.ok "err invalid\n") == .failed "the notification bridge reported failure"
+  && PingOutcome.ofReply (.error "enoent") == .socketFailed "enoent"
+#guard afterPing true .okReady == { stillFailed := false, socketFailed := false, log := some none }
+  && afterPing false .okReady == { stillFailed := false, socketFailed := false, log := some none }
+  && afterPing true .ok == { stillFailed := false, socketFailed := false, log := some none }
+  && afterPing false .ok == { stillFailed := true, socketFailed := false, log := none }
+  && afterPing true (.failed "err") == { stillFailed := true, socketFailed := false, log := some (some "err") }
+  && afterPing false (.failed "err") == { stillFailed := true, socketFailed := false, log := some (some "err") }
+  && afterPing true (.socketFailed "enoent") == { stillFailed := true, socketFailed := true, log := some (some "enoent") }
+  && afterPing false (.socketFailed "enoent") == { stillFailed := true, socketFailed := false, log := some (some "enoent") }
+#guard nextSocketFailed false false (.socketFailed "enoent")
+  && nextSocketFailed true true (.socketFailed "enoent")
+  && !nextSocketFailed true false (.socketFailed "enoent")
+  && !nextSocketFailed false false (.failed "err backend")
+  && !nextSocketFailed true true (.failed "err backend")
+  && !nextSocketFailed true true .ok
 #guard ({ incidents := #["a"] } : Record).news
       #[⟨"a", 4, false⟩, ⟨"b", 3, false⟩, ⟨"c", 5, false⟩, ⟨"d", 99, false⟩, ⟨"e", 6, true⟩] #[] ==
     { incidents := #[5] }

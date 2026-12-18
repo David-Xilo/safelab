@@ -1,0 +1,26 @@
+{
+  "contract_version": "0.1",
+  "module": "traffic-sniffer",
+  "version": "0.2.0",
+  "state": "ok",
+  "since": "2099-01-02T08:00:00Z",
+  "last_event_time": "2099-01-02T08:05:00Z",
+  "counts": { "events": 4200, "alerts": 1 },
+  "drops": 0,
+  "queue_depth": 0,
+  "store": { "bytes": 1048576, "events": 4200 },
+  "ai": { "mode": "off", "provider_state": "unused", "budget": null },
+  "fixture_recall": [
+    {
+      "rule": "sigma:880973f3-9708-491c-a77b-2a35a1921158",
+      "fired": 3,
+      "fixtures": 3,
+      "checked_at": "2099-01-02T07:55:00Z"
+    },
+    {
+      "rule": "sniff.download_and_execute",
+      "fired": 2,
+      "fixtures": 3
+    }
+  ]
+}

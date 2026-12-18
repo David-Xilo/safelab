@@ -1,6 +1,9 @@
 module
 
 import Safehouse
+import Lake.Toml.Load
+import Lean.Parser.Extension
+import Std.Data.HashMap
 
 /-!
 `lake test`, run from `lean/`: what a theorem cannot reach because `Json.parse` is partial or
@@ -80,12 +83,14 @@ def fixtures (t : Tally) : IO Unit := do
     else if file.startsWith "request-attention-" then
       roundtrip Attention.Request t file doc
       requests := requests + 1
-  t.check "every type met its fixtures" (seen == (3, 3, 2, 1))
+  t.check "every type met its fixtures" (seen == (4, 4, 2, 1))
   t.check "every attention type met its fixtures" (pages == 8 && requests == 2)
   IO.println s!"fixtures: {seen.1} status, {seen.2.1} batch, {seen.2.2.1} healthz, {seen.2.2.2} finding, {pages} attention, {requests} request"
   let invalid := contractDir / "fixtures" / "invalid"
   refuses Daemon t "status-ok-past-limit" (.ok (← readJson (invalid / "status-ok-past-limit.json")))
+  refuses Daemon t "status-recall-over-total" (.ok (← readJson (invalid / "status-recall-over-total.json")))
   refuses Batch t "batch-status-idle-past-limit" (.ok (← readJson (invalid / "batch-status-idle-past-limit.json")))
+  refuses Batch t "batch-status-recall-duplicate-rule" (.ok (← readJson (invalid / "batch-status-recall-duplicate-rule.json")))
   let mut refused := 0
   for entry in ← invalid.readDir do
     if entry.fileName.startsWith "attention-" then
@@ -118,6 +123,26 @@ def refusals (t : Tally) : IO Unit := do
     (Json.parse (batch "degraded" ",\"reason\":\"other\"" [signal "a" "2"]))
   refuses Batch t "too many decimals" (Json.parse (batch "idle" "" [signal "a" "0.5e-500"]))
   refuses Batch t "an unknown state" (Json.parse (batch "stopped" "" []))
+  let recallRow (rule : String) (fired fixtures : Nat) :=
+    s!"\{\"rule\":\"{rule}\",\"fired\":{fired},\"fixtures\":{fixtures}}"
+  let batchRecall (rows : List String) :=
+    s!"\{\"contract_version\":\"0.1\",\"module\":\"m\",\"version\":\"1\",\"state\":\"idle\",\"last_run\":null,\"waiting\":[],\"fixture_recall\":[{",".intercalate rows}]}"
+  refuses Batch t "fixture_recall duplicate rule" (Json.parse (batchRecall [recallRow "r.a" 1 1, recallRow "r.a" 1 2]))
+  refuses Batch t "fixture_recall fired > fixtures" (Json.parse (batchRecall [recallRow "r.a" 3 2]))
+  refuses Batch t "fixture_recall fixtures = 0" (Json.parse (batchRecall [recallRow "r.a" 0 0]))
+  let rFull : FixtureRecall := { rule := "r.full", fired := 3, fixtures := 3, checkedAt := some "2099-01-02T06:00:00Z" }
+  let rZero : FixtureRecall := { rule := "r.zero", fired := 0, fixtures := 2 }
+  let rBadOver : FixtureRecall := { rule := "r.over", fired := 3, fixtures := 2 }
+  let rBadZero : FixtureRecall := { rule := "r.bad", fired := 0, fixtures := 0 }
+  t.check "FixtureRecall valid and ratio?"
+    (rFull.valid && rFull.ratio? == some 1.0 && rZero.valid && rZero.ratio? == some 0.0 &&
+     !rBadOver.valid && rBadOver.ratio?.isNone && !rBadZero.valid && rBadZero.ratio?.isNone)
+  t.check "fixtureRecallProblem and fixtureRecallError accept valid rows"
+    ((fixtureRecallProblem #[rFull, rZero]).isNone && (fixtureRecallError #[rFull, rZero]).isNone)
+  t.check "fixtureRecallError rejects duplicate, zero, and over-total rows"
+    ((fixtureRecallError #[rFull, rFull]).isSome &&
+     (fixtureRecallError #[rBadZero]).isSome &&
+     (fixtureRecallError #[rBadOver]).isSome)
   let over := "{\"name\":\"a\",\"value\":2,\"limit\":1,\"unit\":\"seconds\"}"
   match Json.parse over >>= (fromJson? · : Json → Except String Signal),
       Json.parse "{\"name\":\"b\",\"value\":null,\"limit\":0,\"unit\":\"ratio\"}" >>= (fromJson? · : Json → Except String Signal) with
@@ -190,7 +215,7 @@ def caseDocs (cases : Json) (schema kind : String) : IO (List (String × Json)) 
 
 /-- Lean keeps what the schemas accept: every accepted status and batch status decodes into
 its type and encodes back equal, so a key the type does not know is neither refused nor
-dropped. Go and Rust hold the same over these cases. -/
+dropped. Rust holds the same over these cases. -/
 def acceptedCases (t : Tally) : IO Unit := do
   let cases ← readJson (contractDir / "cases" / "schemas.json")
   let kept (α : Type) [FromJson α] [ToJson α] (doc : Json) : Bool :=
@@ -230,7 +255,9 @@ def schemaDrift (t : Tally) : IO Unit := do
   same "ai" status ["properties", "ai"] Ai.codec.known
   same "budget" status ["properties", "ai", "properties", "budget"] Budget.codec.known
   same "signal" status ["$defs", "signal"] Signal.codec.known
+  same "fixture_recall" status ["$defs", "fixture_recall"] FixtureRecall.codec.known
   same "batch status" batch [] Batch.codec.known
+  same "batch fixture_recall" batch ["$defs", "fixture_recall"] FixtureRecall.codec.known
   same "last_run" batch ["properties", "last_run"] LastRun.codec.known
   same "waiting" batch ["properties", "waiting", "items"] Waiting.codec.known
   same "rule_counts" batch ["properties", "rule_counts", "items"] RuleCount.codec.known
@@ -327,7 +354,7 @@ def schemaDrift (t : Tally) : IO Unit := do
   t.check "checkManifest catches drifted allOf clause specifically"
     (!allOfErrs.isEmpty && allOfErrs.all (fun e => hasSub e "manifest.schema.json.allOf"))
 
-/-- A fixed-seed xorshift, as the Rust and Go tests have it: the same secrets on every run. -/
+/-- A fixed-seed xorshift, as the Rust tests have it: the same secrets on every run. -/
 def nextRandom (x : UInt64) : UInt64 :=
   let a := x ^^^ (x <<< 13)
   let b := a ^^^ (a >>> 7)
@@ -569,22 +596,303 @@ def redaction (t : Tally) : IO Unit := do
 
   let rawBatch : Batch := {
     module := "example-module", version := "0.1.0", own := .degraded,
-    stated := some (some secretStep), lastRun := none, waiting := #[]
+    stated := some (some secretStep), lastRun := none, waiting := #[],
+    fixtureRecall := some #[{ rule := "ex.rule", fired := 2, fixtures := 2 }]
   }
   let redBatch : RedactedBatch := rawBatch.redact r
   t.check "RedactedBatch redacts reason" (redBatch.stated.join.map (fun s => mask marker s.toString) == some wantStep)
+  t.check "RedactedBatch preserves fixtureRecall" (redBatch.fixtureRecall.map (·.size) == some 1)
   t.check "RedactedBatch decodes back as Batch" (fromJson? (toJson redBatch) : Except String Batch).toBool
 
   let rawDaemon : Daemon := {
     module := "example-module", version := "0.1.0", own := .degraded,
     stated := some (some secretStep), since := "2099-01-01T00:00:00Z", lastEventTime := none,
     counts := [], drops := none, queueDepth := none, store := { bytes := none, events := none },
-    ai := { mode := .off, providerState := none, budget := none }
+    ai := { mode := .off, providerState := none, budget := none },
+    fixtureRecall := some #[{ rule := "ex.rule", fired := 1, fixtures := 2 }]
   }
   let redDaemon : RedactedDaemon := rawDaemon.redact r
   t.check "RedactedDaemon redacts reason" (redDaemon.stated.join.map (fun s => mask marker s.toString) == some wantStep)
+  t.check "RedactedDaemon preserves fixtureRecall" (redDaemon.fixtureRecall.map (·.size) == some 1)
   t.check "RedactedDaemon decodes back as Daemon" (fromJson? (toJson redDaemon) : Except String Daemon).toBool
+  t.check "ModuleStatus.fixtureRecall" ((ModuleStatus.daemon rawDaemon).fixtureRecall.size == 1 && (ModuleStatus.batch rawBatch).fixtureRecall.size == 1)
   t.check "ModuleStatus.redactedReason" ((((ModuleStatus.daemon rawDaemon).redactedReason r).map (fun s => mask marker s.toString)) == some wantStep)
+
+def scanAndPathFilter (t : Tally) : IO Unit := do
+  -- 1. Regex.findMatches / Regex.Match structured accessors and step limit.
+  match Regex.compile "([a-z]+)=([0-9]+)(?::([a-z]+))?" with
+  | .ok code =>
+    match Regex.findMatches code "x=12 y=34:ok" with
+    | some ms =>
+      t.check "Regex.findMatches count" (ms.size == 2)
+      t.check "Regex.Match text and groups"
+        (ms[0]!.text "x=12 y=34:ok" == "x=12" &&
+         ms[0]!.groupText? "x=12 y=34:ok" 1 == some "x" &&
+         ms[0]!.groupText? "x=12 y=34:ok" 2 == some "12" &&
+         ms[0]!.groupText? "x=12 y=34:ok" 3 == none &&
+         ms[1]!.groupText? "x=12 y=34:ok" 3 == some "ok")
+    | none => t.check "Regex.findMatches returns matches" false
+  | .error _ => t.check "Regex.findMatches pattern compiles" false
+  match Regex.compile "(a|b)+c" with
+  | .ok code =>
+    t.check "Regex.findMatches stops at limit" (Regex.findMatches code "ababababc" 1).isNone
+  | .error _ => t.check "Regex.findMatches limit pattern compiles" false
+
+  -- 2. Public Regex.Ac Aho-Corasick API: folding, deduplication, uppercase bytes, refusals.
+  t.check "Regex.Ac.empty" (Regex.Ac.empty.isEmpty && Regex.Ac.empty.stateCount == 0)
+  match Regex.Ac.compile #[("Key", 10), ("token", 20), ("key_id", 30)] with
+  | some dfa =>
+    t.check "Regex.Ac.any matches folded U+212A and U+0130"
+      (dfa.any "prefix Key_İd suffix" && !dfa.any "plain text")
+    let scanned := (dfa.scan "KEY_İD and TOKEN and key").map (·.qsort (· < ·))
+    t.check "Regex.Ac.scan deduplicates matched tags" (scanned == some #[10, 20, 30])
+    t.check "Regex.Ac.scan empty on miss" (dfa.scan "nothing here" == some #[])
+  | none => t.check "Regex.Ac.compile succeeds" false
+  match Regex.Ac.compileBytes #[("API".toUTF8, 7)] with
+  | some dfa =>
+    t.check "Regex.Ac.compileBytes folds uppercase ASCII bytes" (dfa.scan "my api" == some #[7])
+  | none => t.check "Regex.Ac.compileBytes succeeds" false
+  match Regex.Ac.compileWords #["alpha", "beta"] with
+  | some dfa => t.check "Regex.Ac.compileWords" (dfa.any "BETA" && !dfa.any "gamma")
+  | none => t.check "Regex.Ac.compileWords succeeds" false
+  t.check "Regex.Ac refuses empty keyword" (Regex.Ac.compile #[("", 1)]).isNone
+  t.check "Regex.Ac refuses non-ASCII keyword" (Regex.Ac.compile #[("café", 1)]).isNone
+
+  -- 3. Public Regex.PathFilter API: include, exclude, combined, invalid, step-limit fail-safe.
+  t.check "PathFilter.empty allows all" (Regex.PathFilter.empty.allows "any/path.txt")
+  match Regex.PathFilter.compile #["(?i)\\.(?:env|yaml)$"] #["(?:^|/)node_modules/"] with
+  | .ok pf =>
+    t.check "PathFilter counts" (pf.includeCount == 1 && pf.excludeCount == 1)
+    t.check "PathFilter allows included non-excluded" (pf.allows "cfg/app.yaml" && pf.allows ".env")
+    t.check "PathFilter refuses non-included" (!pf.allows "src/main.rs")
+    t.check "PathFilter exclude overrides include" (!pf.allows "node_modules/pkg/app.yaml")
+  | .error _ => t.check "PathFilter.compile succeeds" false
+  t.check "PathFilter refuses bad regex" (Regex.PathFilter.ofExclude #["("]).toOption.isNone
+  match Regex.PathFilter.ofInclude #["(a|b)+c"], Regex.PathFilter.ofExclude #["(a|b)+c"] with
+  | .ok incF, .ok excF =>
+    t.check "PathFilter include fails closed on regex limit" (!incF.allows "ababababc" 1)
+    t.check "PathFilter exclude fails safe on regex limit" (excF.allows "ababababc" 1)
+    t.check "PathFilter.allows? reports none on include limit"
+      (incF.allows? "ababababc" 1 == none && incF.allows? "ababababc" 5 == none)
+    t.check "PathFilter.allows? reports none on exclude limit"
+      (excF.allows? "ababababc" 1 == none && excF.allows? "ababababc" 5 == none)
+  | _, _ => t.check "PathFilter limit patterns compile" false
+  t.check "PathFilter.empty.allows? is some true" (Regex.PathFilter.empty.allows? "any/path.txt" == some true)
+  match Regex.PathFilter.ofInclude #["(a|b)+c", "^a"], Regex.PathFilter.ofExclude #["(a|b)+c", "^a"] with
+  | .ok incOr, .ok excOr =>
+    t.check "PathFilter.allows? resolves true when a later include matches"
+      (incOr.allows? "ababababc" 5 == some true)
+    t.check "PathFilter.allows? resolves false when a later exclude matches"
+      (excOr.allows? "ababababc" 5 == some false)
+  | _, _ => t.check "PathFilter multi-pattern compiles" false
+  match Regex.PathFilter.compile #["\\.env$"] #["(a|b)+c"] with
+  | .ok missInc =>
+    t.check "PathFilter.allows? short-circuits some false when include cleanly misses"
+      (missInc.allows? "ababababc" 1 == some false)
+  | .error _ => t.check "PathFilter short-circuit compiles" false
+
+  -- 4. Path regex audit across embedded rule files.
+  let rules := sniffFile.rules ++ gitleaksFile.rules
+  let allowlists := rules.flatMap (·.allowlists) ++ (gitleaksFile.allowlist.toList ++ sniffFile.allowlist.toList).toArray
+  let pathPatterns := rules.filterMap (·.path) ++ allowlists.flatMap (·.paths)
+  t.check "embedded rule files carry path patterns" (pathPatterns.size ≥ 30)
+  t.check "no path pattern uses {, \\K, \\R or \\X"
+    (pathPatterns.all fun p => ["{,", "\\K", "\\R", "\\X"].all fun e => (p.splitOn e).length == 1)
+
+  -- 5. Redactor.loadAll, match-returning scan, line numbers, path rules and path allowlists.
+  let some rText := Redactor.load.toOption | do t.check "Redactor.load for scan" false; return
+  let some rAll := Redactor.loadAll.toOption | do t.check "Redactor.loadAll compiles" false; return
+  t.check "Redactor.loadAll adds all 5 path rules" (rAll.ruleCount == rText.ruleCount + 5)
+
+  let rng0 : UInt64 := 0x9182736455667788
+  let alnumArr := alnum.toList.toArray
+  let gen (n : Nat) (state : UInt64) : String × UInt64 := Id.run do
+    let mut s := ""
+    let mut cur := state
+    for _ in [:n] do
+      cur := nextRandom cur
+      s := s.push alnumArr[(cur % alnumArr.size.toUInt64).toNat]!
+    return (s, cur)
+  let (ghBody, rng1) := gen 36 rng0
+  let ghpTok := "ghp" ++ "_" ++ ghBody
+  let (pwBody, rng2) := gen 18 rng1
+  let (genBody, _) := gen 28 rng2
+
+  -- Unmerged multi-rule matches + leading-newline line attribution + redactMatches parity.
+  let envKey := "GITHUB_" ++ "TOKEN"
+  let multiText := "echo hello\nexport " ++ envKey ++ "=" ++ ghpTok ++ "\n# done\n"
+  match rAll.scan multiText (some "src/deploy.sh") with
+  | .ok hits =>
+    let idsFound := hits.map (·.ruleId)
+    t.check "scan returns unmerged sniff + provider matches"
+      (idsFound.contains "env-secret-assignment" && idsFound.contains "github-pat")
+    t.check "scan attributes leading-newline matches to line 2"
+      (hits.all fun m => m.startLine == 2 && m.endLine == 2 && m.secretText multiText == ghpTok)
+    t.check "redactMatches matches Redactor.text"
+      (redactMatches multiText hits == rAll.text multiText && rAll.text multiText == rText.text multiText)
+  | .error _ => t.check "scan succeeds on multi-rule text" false
+
+  -- Rule-level path regexes: nuget-config-password, hashicorp-tf-password, pkcs12-file.
+  let nugetXml := "<add key=\"ClearText" ++ "Password\" value=\"" ++ pwBody ++ "\" />"
+  t.check "nuget-config-password fires on NuGet.Config"
+    (match rAll.scan nugetXml (some "app/NuGet.Config") with
+     | .ok hits => hits.any (·.ruleId == "nuget-config-password")
+     | .error _ => false)
+  t.check "nuget-config-password skipped on non-matching path and path=none"
+    (match rAll.scan nugetXml (some "app/other.xml"), rAll.scan nugetXml none with
+     | .ok h1, .ok h2 => !h1.any (·.ruleId == "nuget-config-password") && !h2.any (·.ruleId == "nuget-config-password")
+     | _, _ => false)
+  let tfLine := "administrator_login_" ++ "password = \"" ++ pwBody.toLower ++ "\""
+  t.check "hashicorp-tf-password fires on .tf and skips .txt"
+    (match rAll.scan tfLine (some "infra/main.tf"), rAll.scan tfLine (some "infra/main.txt") with
+     | .ok h1, .ok h2 => h1.any (·.ruleId == "hashicorp-tf-password") && !h2.any (·.ruleId == "hashicorp-tf-password")
+     | _, _ => false)
+  t.check "pkcs12-file fires path-only on .p12 and skips .pem, none, and node_modules"
+    (match rAll.scan "" (some "certs/app.p12"), rAll.scan "" (some "certs/app.pem"),
+           rAll.scan "" none, rAll.scan "" (some "node_modules/pkg/app.p12") with
+     | .ok h1, .ok h2, .ok h3, .ok h4 =>
+       h1.any (fun m => m.ruleId == "pkcs12-file" && m.isPathOnly && m.startLine == 0) &&
+       h2.isEmpty && h3.isEmpty && h4.isEmpty
+     | _, _, _, _ => false)
+
+  -- Allowlist paths: OR rule allowlist (github-pat), AND rule allowlist (generic-api-key), global paths.
+  let patLine := "token = \"" ++ ghpTok ++ "\""
+  t.check "github-pat path allowlist skips @octokit/auth-token/README.md"
+    (match rAll.scan patLine (some "src/app.ts"),
+           rAll.scan patLine (some "pkg/@octokit/auth-token/README.md") with
+     | .ok h1, .ok h2 => h1.any (·.ruleId == "github-pat") && !h2.any (·.ruleId == "github-pat")
+     | _, _ => false)
+  let bbLine := "LICENSE_KEY = \"" ++ genBody ++ "\""
+  t.check "generic-api-key AND path+line allowlist applies only when both match"
+    (match rAll.scan bbLine (some "meta/recipe.bb"),
+           rAll.scan bbLine (some "meta/recipe.txt"),
+           rAll.scan ("API_KEY = \"" ++ genBody ++ "\"") (some "meta/recipe.bb") with
+     | .ok h1, .ok h2, .ok h3 =>
+       !h1.any (·.ruleId == "generic-api-key") &&
+       h2.any (·.ruleId == "generic-api-key") &&
+       h3.any (·.ruleId == "generic-api-key")
+     | _, _, _ => false)
+  t.check "Redactor.pathAllowed reflects gitleaks global path allowlist"
+    (!rAll.pathAllowed "package-lock.json" &&
+     !rAll.pathAllowed "vendor/node_modules/a.js" &&
+     !rAll.pathAllowed ".git" &&
+     rAll.pathAllowed "src/main.lean")
+  t.check "scan with globalPathFilter skips allowlisted paths across all rule files"
+    (match rAll.scan multiText (some "package-lock.json") (some rAll.globalPathFilter),
+           rAll.scan multiText (some "package-lock.json") none with
+     | .ok hFiltered, .ok hPerFile =>
+       hFiltered.isEmpty &&
+       !hPerFile.any (·.ruleId == "github-pat") &&
+       hPerFile.any (·.ruleId == "env-secret-assignment")
+     | _, _ => false)
+
+  -- Fail-closed errors on scanWith: inputLimit (text and path) and regexLimit (content and rule.path).
+  t.check "scanWith fails closed with inputLimit on text"
+    (match rAll.scanWith Regex.matchLimit "abcdef" none none 5 with
+     | .error .inputLimit => true
+     | _ => false)
+  t.check "scanWith fails closed with inputLimit on path"
+    (match rAll.scanWith Regex.matchLimit "" (some "abcdef") none 5 with
+     | .error .inputLimit => true
+     | _ => false)
+  t.check "scanWith fails closed with regexLimit on content"
+    (match rAll.scanWith 1 ("--" ++ "password=" ++ pwBody) none none maxInputBytes with
+     | .error .regexLimit => true
+     | _ => false)
+  t.check "scanWith fails closed with regexLimit on rule.path"
+    (match rAll.scanWith 1 "" (some ("a/".pushn 'x' 64 ++ ".p12")) none maxInputBytes with
+     | .error .regexLimit => true
+     | _ => false)
+  match Regex.PathFilter.ofInclude #["(a|b)+c"], Regex.PathFilter.ofExclude #["(a|b)+c"] with
+  | .ok incF, .ok excF =>
+    t.check "scanWith fails closed with regexLimit on PathFilter include"
+      (match rAll.scanWith 1 multiText (some "ababababc") (some incF) maxInputBytes with
+       | .error .regexLimit => true
+       | _ => false)
+    t.check "scanWith fails closed with regexLimit on PathFilter exclude"
+      (match rAll.scanWith 1 multiText (some "ababababc") (some excF) maxInputBytes with
+       | .error .regexLimit => true
+       | _ => false)
+  | _, _ => t.check "scanWith PathFilter limit patterns compile" false
+  match Regex.PathFilter.ofInclude #["\\.env$"] with
+  | .ok envOnly =>
+    t.check "scanWith skips cleanly non-included path"
+      (match rAll.scanWith Regex.matchLimit multiText (some "src/deploy.sh") (some envOnly) maxInputBytes with
+       | .ok hits => hits.isEmpty
+       | .error _ => false)
+  | .error _ => t.check "scanWith include-only filter compiles" false
+
+  -- loadFiles global allowlist: AND with paths + other criteria must not exempt by path alone.
+  let testRule : RuleDef := {
+    id := "test-key", regex := some "TESTKEY=([A-Z0-9_]+)", keywords := #["testkey"],
+    entropyMilli := 0, secretGroup := 1, hasPath := false, allowlists := #[]
+  }
+  let andPathRegexFile : RuleFile := {
+    allowlist := some {
+      regexes := #["DUMMY_VALUE"], target := .secret, stopwords := #[],
+      allMustMatch := true, hasPathOrCommit := true, paths := #["\\.env$"], hasCommit := false
+    }
+    rules := #[testRule]
+  }
+  match Redactor.loadFiles [andPathRegexFile] true with
+  | .ok rAnd =>
+    t.check "AND global allowlist with paths+regexes does not populate globalPathFilter"
+      (rAnd.globalPathFilter.excludeCount == 0 && rAnd.pathAllowed "app/.env")
+    t.check "AND global allowlist with paths+regexes still detects secret when regex misses"
+      (match rAnd.scan "TESTKEY=REAL_SECRET" (some "app/.env") (some rAnd.globalPathFilter) with
+       | .ok hits => hits.size == 1 && hits[0]!.ruleId == "test-key"
+       | .error _ => false)
+    t.check "AND global allowlist with paths+regexes exempts when both path and regex match"
+      (match rAnd.scan "TESTKEY=DUMMY_VALUE" (some "app/.env") (some rAnd.globalPathFilter) with
+       | .ok hits => hits.isEmpty
+       | .error _ => false)
+    t.check "AND global allowlist with paths+regexes still detects when path misses"
+      (match rAnd.scan "TESTKEY=DUMMY_VALUE" (some "app/other.txt") (some rAnd.globalPathFilter) with
+       | .ok hits => hits.size == 1 && hits[0]!.ruleId == "test-key"
+       | .error _ => false)
+  | .error _ => t.check "loadFiles AND global path+regex compiles" false
+  let andPathStopwordFile : RuleFile := {
+    allowlist := some {
+      regexes := #[], target := .secret, stopwords := #["placeholder"],
+      allMustMatch := true, hasPathOrCommit := true, paths := #["\\.env$"], hasCommit := false
+    }
+    rules := #[testRule]
+  }
+  match Redactor.loadFiles [andPathStopwordFile] true with
+  | .ok rStop =>
+    t.check "AND global allowlist with paths+stopwords does not populate globalPathFilter"
+      (rStop.globalPathFilter.excludeCount == 0 && rStop.pathAllowed "app/.env")
+  | .error _ => t.check "loadFiles AND global path+stopwords compiles" false
+  let andPathCommitFile : RuleFile := {
+    allowlist := some {
+      regexes := #[], target := .secret, stopwords := #[],
+      allMustMatch := true, hasPathOrCommit := true, paths := #["\\.env$"], hasCommit := true
+    }
+    rules := #[testRule]
+  }
+  match Redactor.loadFiles [andPathCommitFile] true with
+  | .ok rCom =>
+    t.check "AND global allowlist with paths+commits does not populate globalPathFilter"
+      (rCom.globalPathFilter.excludeCount == 0 && rCom.pathAllowed "app/.env")
+  | .error _ => t.check "loadFiles AND global path+commits compiles" false
+  let andPathOnlyFile : RuleFile := {
+    allowlist := some {
+      regexes := #[], target := .secret, stopwords := #[],
+      allMustMatch := true, hasPathOrCommit := true, paths := #["\\.env$"], hasCommit := false
+    }
+    rules := #[testRule]
+  }
+  match Redactor.loadFiles [andPathOnlyFile] true with
+  | .ok rPathOnly =>
+    t.check "AND global allowlist with paths alone populates globalPathFilter and skips"
+      (rPathOnly.globalPathFilter.excludeCount == 1 &&
+       !rPathOnly.pathAllowed "app/.env" &&
+       rPathOnly.pathAllowed "app/other.txt" &&
+       match rPathOnly.scan "TESTKEY=REAL_SECRET" (some "app/.env") none with
+       | .ok hits => hits.isEmpty
+       | .error _ => false)
+  | .error _ => t.check "loadFiles AND global path-only compiles" false
+  IO.println s!"scan: {rAll.ruleCount} rules ({rAll.globalPathFilter.excludeCount} global path excludes)"
 
 def processUids (t : Tally) : IO Unit := do
   let doc ← readJson (contractDir / "ids" / "process-uid.json")
@@ -1359,25 +1667,653 @@ def unixPeers (t : Tally) : IO Unit := do
     let _ ← IO.Process.run { cmd := "chmod", args := #["700", sockDir.toString] }
     IO.FS.removeDirAll outer
 
-public def main : IO UInt32 := do
+/-! ### Contract conformance runner (`contract/conform.sh` and `lake test`) -/
+
+partial def tomlValueToJson : Lake.Toml.Value → Except String Json
+  | .string _ s => .ok (.str s)
+  | .integer _ n => .ok (Json.num (Lean.JsonNumber.fromInt n))
+  | .float _ x =>
+    match Lean.JsonNumber.fromFloat? x with
+    | .inr n => .ok (.num n)
+    | .inl _ => .error "non-finite float in TOML"
+  | .boolean _ b => .ok (.bool b)
+  | .dateTime _ dt => .ok (.str (toString dt))
+  | .array _ xs => .arr <$> xs.mapM tomlValueToJson
+  | .table' _ t => tomlTableToJson t
+where
+  tomlTableToJson (t : Lake.Toml.Table) : Except String Json := do
+    let pairs ← t.items.toList.mapM fun (k, v) => do
+      let key ← match k with
+        | .str .anonymous s => .ok s
+        | _ => .error "invalid TOML key"
+      return (key, ← tomlValueToJson v)
+    return Json.mkObj pairs
+
+def parseTomlJson (fileName text : String) : IO (Except String Json) := do
+  let ictx := Lean.Parser.mkInputContext text fileName
+  match ← (Lake.Toml.loadToml ictx).toBaseIO with
+  | .error _ => return .error "not TOML"
+  | .ok table =>
+    match tomlValueToJson (.table' .missing table) with
+    | .ok j => return .ok j
+    | .error _ => return .error "not TOML"
+
+def parseDocument (fileName text : String) : IO (Except String Json) := do
+  if fileName.endsWith ".toml" then
+    parseTomlJson fileName text
+  else
+    match Json.parse text with
+    | .ok j => return .ok j
+    | .error _ => return .error "not JSON"
+
+def readFixtureDoc (name : String) : IO Json := do
+  let path := contractDir / "fixtures" / name
+  let text ← IO.FS.readFile path
+  match ← parseDocument name text with
+  | .ok j => return j
+  | .error e => throw (IO.userError s!"{name}: {e}")
+
+structure ConformContext where
+  prefixes : Array (String × Array String)
+  schemas : Std.HashMap String Schema.Validate.Compiled
+  casesJson : Json
+
+def loadConformContext : IO ConformContext := do
+  let casesJson ← readJson (contractDir / "cases" / "schemas.json")
+  let prefixes ← match casesJson.getObjVal? "prefixes" with
+    | .ok (.arr xs) =>
+      xs.mapM fun entry => do
+        let p ← match entry.getObjVal? "prefix" >>= (·.getStr?) with
+          | .ok s => pure s
+          | .error e => throw (IO.userError s!"schemas.json prefix: {e}")
+        let ss ← match entry.getObjVal? "schemas" with
+          | .ok (.arr arr) =>
+            arr.mapM fun s => match s.getStr? with
+              | .ok v => pure v
+              | .error e => throw (IO.userError s!"schemas.json prefix schema: {e}")
+          | _ => throw (IO.userError "schemas.json prefix schemas is not an array")
+        return (p, ss)
+    | _ => throw (IO.userError "schemas.json: prefixes is not an array")
+  let mut schemas : Std.HashMap String Schema.Validate.Compiled := {}
+  match casesJson.getObjVal? "schemas" with
+  | .ok (.obj kv) =>
+    for (schemaPath, _) in kv.toList do
+      let doc ← readJson (contractDir / schemaPath)
+      match Schema.Validate.compile doc with
+      | .ok compiled => schemas := schemas.insert schemaPath compiled
+      | .error e => throw (IO.userError s!"{schemaPath}: compile failed: {e}")
+  | _ => throw (IO.userError "schemas.json: schemas is not an object")
+  return { prefixes, schemas, casesJson }
+
+def coverageErrorForSchema (schemaPath : String) (doc : Json) : Except String (Option String) := do
+  if schemaPath != "schemas/status.schema.json" && schemaPath != "schemas/batch-status.schema.json" then
+    return none
+  let stateStr ← doc.getObjVal? "state" >>= (·.getStr?)
+  let healthy ←
+    if schemaPath == "schemas/status.schema.json" then
+      match Status.DaemonOwn.ofWire? stateStr with
+      | some own => pure own.healthy
+      | none => throw s!"unknown daemon state"
+    else
+      match Status.BatchOwn.ofWire? stateStr with
+      | some own => pure own.healthy
+      | none => throw s!"unknown batch state"
+  let reason : Option String ← match doc.getObjVal? "reason" with
+    | .ok .null | .error _ => pure none
+    | .ok (.str r) => pure (some r)
+    | .ok _ => throw "reason must be string or null"
+  let coverage : Array Status.Signal ← match doc.getObjVal? "coverage" with
+    | .error _ => pure #[]
+    | .ok j => fromJson? j
+  return Status.coverageError healthy stateStr reason coverage
+
+def fixtureRecallErrorForSchema (schemaPath : String) (doc : Json) : Except String (Option String) := do
+  if schemaPath != "schemas/status.schema.json" && schemaPath != "schemas/batch-status.schema.json" then
+    return none
+  let rows : Array Status.FixtureRecall ← match doc.getObjVal? "fixture_recall" with
+    | .error _ => pure #[]
+    | .ok j => fromJson? j
+  return Status.fixtureRecallError rows
+
+def fixtureRecallProblemForSchema (schemaPath : String) (doc : Json) :
+    Except String (Option String) := do
+  if schemaPath != "schemas/status.schema.json" && schemaPath != "schemas/batch-status.schema.json" then
+    return none
+  let rows : Array Status.FixtureRecall ← match doc.getObjVal? "fixture_recall" with
+    | .error _ => pure #[]
+    | .ok j => fromJson? j
+  return Status.fixtureRecallProblem rows
+
+/-- Validates every non-`.txt` file in `dir` against the schemas its filename prefix names in
+`contract/cases/schemas.json`, plus the coverage and fixture-recall clauses for status documents.
+Reports only file names, JSON Pointer paths and keywords, never document values. -/
+def conformDir (ctx : ConformContext) (dir : System.FilePath) : IO (Nat × List String) := do
+  let entries := (← dir.readDir).qsort fun a b => a.fileName < b.fileName
+  let mut checked : Nat := 0
+  let mut problems : List String := []
+  for entry in entries do
+    let name := entry.fileName
+    let isDir ← try
+        pure ((← entry.path.metadata).type == .dir)
+      catch _ =>
+        pure false
+    if isDir || name.endsWith ".txt" then
+      continue
+    let matched := ctx.prefixes.find? fun (p, _) => name.startsWith p
+    let some (_, schemaPaths) := matched
+      | do
+        problems := problems ++ [s!"{name}: no schema for this file name"]
+        continue
+    let text ← try
+        pure (some (← IO.FS.readFile entry.path))
+      catch _ =>
+        pure none
+    let some content := text
+      | do
+        problems := problems ++ [s!"{name}: unreadable"]
+        continue
+    let parsed ← parseDocument name content
+    let doc ← match parsed with
+      | .ok d => pure d
+      | .error e =>
+        problems := problems ++ [s!"{name}: {e}"]
+        continue
+    for schemaPath in schemaPaths do
+      let some compiled := ctx.schemas.get? schemaPath
+        | do
+          problems := problems ++ [s!"{name} against {schemaPath}: unknown schema"]
+          continue
+      let shapes := Schema.Validate.errorShapes compiled doc
+      if shapes.isEmpty then
+        match coverageErrorForSchema schemaPath doc with
+        | .ok none => pure ()
+        | .ok (some covErr) => problems := problems ++ [s!"{name}: {covErr}"]
+        | .error _ => problems := problems ++ [s!"{name}: coverage: unreadable"]
+        match fixtureRecallProblemForSchema schemaPath doc with
+        | .ok none => pure ()
+        | .ok (some recErr) => problems := problems ++ [s!"{name}: {recErr}"]
+        | .error _ => problems := problems ++ [s!"{name}: fixture_recall: unreadable"]
+      else
+        for shape in shapes do
+          problems := problems ++ [s!"{name} against {schemaPath}: {shape}"]
+    checked := checked + 1
+  return (checked, problems)
+
+def everyFixtureMatchesItsSchema (t : Tally) (ctx : ConformContext) : IO Unit := do
+  let (checked, problems) ← conformDir ctx (contractDir / "fixtures")
+  for p in problems do
+    IO.eprintln s!"  {p}"
+  t.check "every_fixture_matches_its_schema: no problems" problems.isEmpty
+  t.check "every_fixture_matches_its_schema: at least 20 fixtures" (checked ≥ 20)
+  IO.println s!"conform: checked {checked} fixtures, {problems.length} problems"
+
+def schemaCasesHold (t : Tally) (ctx : ConformContext) : IO Unit := do
+  let schemasObj ← match ctx.casesJson.getObjVal? "schemas" with
+    | .ok (.obj kv) => pure kv.toList
+    | _ => throw (IO.userError "schemas.json: schemas is not an object")
+  let mut caseCount : Nat := 0
+  for (schemaPath, entry) in schemasObj do
+    let some compiled := ctx.schemas.get? schemaPath
+      | do t.check s!"schema compiled: {schemaPath}" false; continue
+    let accepts := match entry.getObjVal? "accept" with | .ok (.arr xs) => xs.toList | _ => []
+    let refuses := match entry.getObjVal? "refuse" with | .ok (.arr xs) => xs.toList | _ => []
+    t.check s!"schema has accept and refuse cases: {schemaPath}" (!accepts.isEmpty && !refuses.isEmpty)
+    let readCaseDoc (c : Json) : IO Json := do
+      match c.getObjVal? "doc", c.getObjVal? "fixture" >>= (·.getStr?) with
+      | .ok doc, .error _ => return doc
+      | .error _, .ok name => readFixtureDoc name
+      | _, _ => throw (IO.userError s!"{schemaPath}: case must have doc or fixture")
+    for c in accepts do
+      let reason := strField c "reason"
+      let doc ← readCaseDoc c
+      let errs := Schema.Validate.validate compiled doc
+      let cov := coverageErrorForSchema schemaPath doc
+      let rec_ := fixtureRecallErrorForSchema schemaPath doc
+      let ok := errs.isEmpty && (match cov with | .ok none => true | _ => false)
+        && (match rec_ with | .ok none => true | _ => false)
+      unless ok do
+        IO.eprintln s!"  accept failed {schemaPath} ({reason}): {errs.map (·.shape)}"
+      t.check s!"schema accept {schemaPath}: {reason}" ok
+      caseCount := caseCount + 1
+    for c in refuses do
+      let reason := strField c "reason"
+      let doc ← readCaseDoc c
+      let errs := Schema.Validate.validate compiled doc
+      match c.getObjVal? "coverage" >>= (·.getStr?), c.getObjVal? "fixture_recall" >>= (·.getStr?) with
+      | .ok wantCov, _ =>
+        let ok := errs.isEmpty && match coverageErrorForSchema schemaPath doc with
+          | .ok (some msg) => holds msg wantCov
+          | _ => false
+        unless ok do
+          IO.eprintln s!"  coverage refuse failed {schemaPath} ({reason}): schema={errs.map (·.shape)} cov={coverageErrorForSchema schemaPath doc}"
+        t.check s!"schema refuse coverage {schemaPath}: {reason}" ok
+      | _, .ok wantRec =>
+        let ok := errs.isEmpty && match fixtureRecallErrorForSchema schemaPath doc with
+          | .ok (some msg) => holds msg wantRec
+          | _ => false
+        unless ok do
+          IO.eprintln s!"  fixture_recall refuse failed {schemaPath} ({reason}): schema={errs.map (·.shape)} rec={fixtureRecallErrorForSchema schemaPath doc}"
+        t.check s!"schema refuse fixture_recall {schemaPath}: {reason}" ok
+      | .error _, .error _ =>
+        let atOk := match c.getObjVal? "at" >>= (·.getStr?) with
+          | .ok wantAt => errs.any fun e => e.pointer == wantAt
+          | .error _ => true
+        let ok := !errs.isEmpty && atOk
+        unless ok do
+          IO.eprintln s!"  refuse failed {schemaPath} ({reason}): got {errs.map (·.shape)}"
+        t.check s!"schema refuse {schemaPath}: {reason}" ok
+      caseCount := caseCount + 1
+  IO.println s!"conform: checked {caseCount} schema cases across {schemasObj.length} schemas"
+
+def casesCoverTheContract (t : Tally) (ctx : ConformContext) : IO Unit := do
+  for dir in ["schemas", "ocsf"] do
+    for entry in ← (contractDir / dir).readDir do
+      let path := s!"{dir}/{entry.fileName}"
+      t.check s!"cases cover {path}" (ctx.schemas.get? path).isSome
+      if dir == "schemas" then
+        let doc ← readJson (contractDir / path)
+        let wantId := s!"https://safehouse.local/contract/{Safehouse.contractVersion}/{entry.fileName}"
+        t.check s!"schema $id matches contractVersion: {entry.fileName}" (strField doc "$id" == wantId)
+  for (prefix_, schemaPaths) in ctx.prefixes do
+    for schemaPath in schemaPaths do
+      t.check s!"prefix {prefix_} schema has cases: {schemaPath}" (ctx.schemas.get? schemaPath).isSome
+  let mut refusedFixtures : Std.HashSet String := {}
+  if let .ok (.obj kv) := ctx.casesJson.getObjVal? "schemas" then
+    for (_, entry) in kv.toList do
+      if let .ok (.arr rs) := entry.getObjVal? "refuse" then
+        for r in rs do
+          if let .ok name := r.getObjVal? "fixture" >>= (·.getStr?) then
+            refusedFixtures := refusedFixtures.insert name
+  for entry in ← (contractDir / "fixtures" / "invalid").readDir do
+    let rel := s!"invalid/{entry.fileName}"
+    t.check s!"invalid fixture is a refused case: {rel}" (refusedFixtures.contains rel)
+
+def fixtureActionsNameDeclaredCommands (t : Tally) : IO Unit := do
+  let mut manifests : Std.HashMap String Json := {}
+  let entries ← (contractDir / "fixtures").readDir
+  for entry in entries do
+    if entry.fileName.startsWith "manifest-" then
+      let doc ← readFixtureDoc entry.fileName
+      let name := strField doc "name"
+      if !name.isEmpty then
+        manifests := manifests.insert name doc
+  let mut checked : Nat := 0
+  for entry in entries do
+    unless entry.fileName.startsWith "attention-" do continue
+    let doc ← readFixtureDoc entry.fileName
+    let page : Attention.Page ← match fromJson? doc with
+      | .ok p => pure p
+      | .error e => throw (IO.userError s!"{entry.fileName}: {e}")
+    for item in page.items do
+      match item.action, manifests.get? item.module_ with
+      | some action, some manifest =>
+        let cmd? := (manifest.getObjVal? "commands" >>= (·.getObjVal? action.command)).toOption
+        t.check s!"fixture action {entry.fileName}: {item.module_} declares {action.command}" cmd?.isSome
+        if let some cmd := cmd? then
+          for (param, value) in action.params.getD [] do
+            let pat? := (cmd.getObjVal? "params" >>= (·.getObjVal? param) >>= (·.getObjVal? "pattern") >>= (·.getStr?)).toOption
+            t.check s!"fixture action {entry.fileName}: {action.command} declares param {param}" pat?.isSome
+            if let some pat := pat? then
+              let matched := match Regex.compile pat with
+                | .ok code => Regex.isMatch code value
+                | .error _ => false
+              t.check s!"fixture action {entry.fileName}: param {param} matches pattern" matched
+        checked := checked + 1
+      | _, _ => pure ()
+  t.check "fixture_actions_name_declared_commands: at least 3 checked" (checked ≥ 3)
+
+partial def editAtPointer (keys : List String) (newVal : Option Json) (doc : Json) :
+    Except String Json :=
+  match keys, doc with
+  | [], _ =>
+    match newVal with
+    | some v => .ok v
+    | none => .error "cannot delete root"
+  | [k], .obj kv =>
+    let pairs := kv.toList
+    if (pairs.lookup k).isNone then .error s!"missing key {k}"
+    else
+      let updated := match newVal with
+        | some v => pairs.map fun (key, val) => if key == k then (key, v) else (key, val)
+        | none => pairs.filter fun (key, _) => key != k
+      .ok (Json.mkObj updated)
+  | [k], .arr xs =>
+    match k.toNat?, newVal with
+    | some idx, some v =>
+      if idx < xs.size then .ok (.arr (xs.set! idx v))
+      else .error s!"index out of bounds: {idx}"
+    | _, _ => .error s!"invalid array edit at {k}"
+  | k :: rest, .obj kv => do
+    let pairs := kv.toList
+    let some cur := pairs.lookup k | throw s!"missing key {k}"
+    let next ← editAtPointer rest newVal cur
+    return Json.mkObj (pairs.map fun (key, val) => if key == k then (key, next) else (key, val))
+  | k :: rest, .arr xs => do
+    let some idx := k.toNat? | throw s!"not an index: {k}"
+    if h : idx < xs.size then
+      let next ← editAtPointer rest newVal xs[idx]
+      return .arr (xs.set idx next h)
+    else
+      throw s!"index out of bounds: {idx}"
+  | _, _ => .error "pointer target is not a container"
+
+def withCopiedFixtures (f : System.FilePath → IO Unit) : IO Unit := do
+  let dir ← IO.FS.createTempDir
+  try
+    for entry in ← (contractDir / "fixtures").readDir do
+      let meta_ ← entry.path.metadata
+      if meta_.type != .dir then
+        IO.FS.writeBinFile (dir / entry.fileName) (← IO.FS.readBinFile entry.path)
+    f dir
+  finally
+    IO.FS.removeDirAll dir
+
+def plantAndRestore (t : Tally) (ctx : ConformContext) (dir : System.FilePath)
+    (file pointer : String) (value : Option Json) (want : String) : IO Unit := do
+  let path := dir / file
+  let original ← IO.FS.readFile path
+  let (_, before) ← conformDir ctx dir
+  t.check s!"plant before {file} {pointer}" before.isEmpty
+  let doc ← match Json.parse original with
+    | .ok d => pure d
+    | .error e => throw (IO.userError s!"{file}: {e}")
+  let keys := (pointer.drop 1).toString.splitOn "/"
+  let mutated ← match editAtPointer keys value doc with
+    | .ok d => pure d
+    | .error e => throw (IO.userError s!"{file} {pointer}: {e}")
+  IO.FS.writeFile path mutated.compress
+  let (_, problems) ← conformDir ctx dir
+  let onlyTarget := !problems.isEmpty && problems.all fun p => p.startsWith (file ++ " ")
+  let hasWant := problems.any fun p => holds p want
+  unless onlyTarget && hasWant do
+    IO.eprintln s!"  plant failed {file} {pointer}: got {problems}, want {want}"
+  t.check s!"plant refuses {file} {pointer}" (onlyTarget && hasWant)
+  IO.FS.writeFile path original
+  let (_, after) ← conformDir ctx dir
+  t.check s!"plant restore {file} {pointer}" after.isEmpty
+
+def conformFailsOnPlantedBadTime (t : Tally) (ctx : ConformContext) : IO Unit :=
+  withCopiedFixtures fun dir => do
+    for (file, pointer, badTime) in [
+      ("attention-persist-watch.json", "/items/0/first_seen", "2099-02-30T09:00:00Z"),
+      ("status-sniffer.json", "/since", "2099-13-01T00:00:00Z"),
+      ("batch-status-pkg-guard.json", "/last_run/started", "2099-01-02T24:00:00Z"),
+      ("runs-mop.json", "/runs/0/started", "2099-01-02T10:60:00Z"),
+      ("process-sniffer.json", "/events/0/time_dt", "2099-02-30T10:00:00Z")
+    ] do
+      plantAndRestore t ctx dir file pointer (some (.str badTime)) s!"at {pointer}: format"
+
+def conformFailsOnProcessWithoutAnchorFields (t : Tally) (ctx : ConformContext) : IO Unit :=
+  withCopiedFixtures fun dir => do
+    for (pointer, value) in [
+      ("/events/0/process/uid", none),
+      ("/events/0/process/pid", none),
+      ("/events/0/device/boot_uid", none),
+      ("/events/0/process", none),
+      ("/events/0/activity_id", some (toJson (3 : Nat))),
+      ("/events/0/process/session/uid", some (.str "s-4100")),
+      ("/events/0/process/parent_process/uid", some (toJson (4200 : Nat)))
+    ] do
+      plantAndRestore t ctx dir "process-sniffer.json" pointer value "at /events"
+
+def conformErrorShapesLeakNoValues (t : Tally) (ctx : ConformContext) : IO Unit := do
+  let canary := "CANARY_SECRET_VALUE_918273645"
+  let cases : List (String × Json) := [
+    ("schemas/error.schema.json", Json.mkObj [("error", toJson (42 : Nat))]),
+    ("schemas/healthz.schema.json", Json.mkObj [("status", .str canary)]),
+    ("schemas/attention-request.schema.json", Json.mkObj [("cursor", .str s!"bad {canary}")]),
+    ("schemas/page.schema.json", Json.mkObj [("items", .arr #[]), ("next_cursor", .str s!"bad {canary}")]),
+    ("schemas/status.schema.json", Json.mkObj [
+      ("contract_version", .str canary), ("module", .str "x"), ("version", .str "1"),
+      ("state", .str "ok"), ("since", .str canary), ("last_event_time", .null),
+      ("counts", Json.mkObj [(s!"{canary}\nkey", .str canary)]), ("drops", .null),
+      ("queue_depth", .null), ("store", Json.mkObj [("bytes", .null), ("events", .null)]),
+      ("ai", Json.mkObj [("mode", .str "off"), ("provider_state", .str "unused"), ("budget", .null)]),
+      ("fixture_recall", .arr #[Json.mkObj [("rule", .str s!"bad {canary}"), ("fired", toJson (0 : Nat)), ("fixtures", toJson (0 : Nat))]])
+    ]),
+    ("schemas/manifest.schema.json", Json.mkObj [
+      ("contract_version", .str "0.1"), ("name", .str "x"), ("code", .str "XX"),
+      ("version", .str "1"), ("kind", .str "batch"), ("language", .str "lean"),
+      ("status_command", toJson #["x"]),
+      ("commands", Json.mkObj [("c", Json.mkObj [
+        ("tier", .str "safe"), ("argv", toJson #["x"]), (canary, .str canary)
+      ])])
+    ])
+  ]
+  for (schemaPath, doc) in cases do
+    let some compiled := ctx.schemas.get? schemaPath
+      | do t.check s!"canary schema loaded {schemaPath}" false; continue
+    let shapes := Schema.Validate.errorShapes compiled doc
+    t.check s!"canary refused without value leak: {schemaPath}"
+      (!shapes.isEmpty && shapes.all fun s => !holds s canary)
+
+def conformFixtureRecallLeaksNoValues (t : Tally) (ctx : ConformContext) : IO Unit := do
+  let dir ← IO.FS.createTempDir
+  try
+    let canaryOver := "CANARY_RULE_OVER_918273645"
+    let canaryDup := "CANARY_RULE_DUP_918273645"
+    let statusDoc ← readFixtureDoc "status-sniffer.json"
+    let statusWithBad := match statusDoc with
+      | .obj kv => Json.mkObj (kv.toList ++ [(
+          "fixture_recall",
+          Json.arr #[Json.mkObj [
+            ("rule", .str canaryOver),
+            ("fired", toJson (99 : Nat)),
+            ("fixtures", toJson (42 : Nat))
+          ]]
+        )])
+      | other => other
+    IO.FS.writeFile (dir / "status-recall-noleak.json") statusWithBad.compress
+    let batchDoc ← readFixtureDoc "batch-status-pkg-guard.json"
+    let batchWithBad := match batchDoc with
+      | .obj kv => Json.mkObj (kv.toList ++ [(
+          "fixture_recall",
+          Json.arr #[
+            Json.mkObj [
+              ("rule", .str canaryDup),
+              ("fired", toJson (11 : Nat)),
+              ("fixtures", toJson (22 : Nat))
+            ],
+            Json.mkObj [
+              ("rule", .str canaryDup),
+              ("fired", toJson (33 : Nat)),
+              ("fixtures", toJson (44 : Nat))
+            ]
+          ]
+        )])
+      | other => other
+    IO.FS.writeFile (dir / "batch-status-recall-noleak.json") batchWithBad.compress
+    let (checked, problems) ← conformDir ctx dir
+    t.check "conform fixture_recall no-leak checks both files" (checked == 2 && problems.length == 2)
+    t.check "conform fixture_recall reports fired exceeds fixtures"
+      (problems.any fun p => holds p "status-recall-noleak.json" && holds p "fired exceeds fixtures")
+    t.check "conform fixture_recall reports duplicate rule"
+      (problems.any fun p => holds p "batch-status-recall-noleak.json" && holds p "listed twice")
+    let forbidden := [canaryOver, canaryDup, "99", "42", "11", "22", "33", "44"]
+    t.check "conform fixture_recall problems leak no rule or counts"
+      (problems.all fun p => forbidden.all fun tok => !holds p tok)
+    let canaryZero := "CANARY_RULE_ZERO_918273645"
+    t.check "fixtureRecallProblem zero fixtures leaks no rule" <|
+      match Status.fixtureRecallProblem #[{ rule := canaryZero, fired := 0, fixtures := 0 }] with
+      | some msg => holds msg "at least 1" && !holds msg canaryZero
+      | none => false
+  finally
+    IO.FS.removeDirAll dir
+
+def conformOutputs (t : Tally) (ctx : ConformContext) : IO Unit := do
+  match ← IO.getEnv "SAFEHOUSE_CONFORM_DIR" with
+  | none | some "" =>
+    IO.println "conform: SAFEHOUSE_CONFORM_DIR is not set"
+  | some dir =>
+    let (checked, problems) ← conformDir ctx (System.FilePath.mk dir)
+    for p in problems do
+      IO.eprintln s!"  {p}"
+    t.check "conform_outputs: no problems" problems.isEmpty
+    t.check "conform_outputs: checked at least one output" (checked > 0)
+    IO.println s!"conform: checked {checked} outputs, {problems.length} problems"
+
+def validatorEdgeCases (t : Tally) : IO Unit := do
+  -- Mathematical number comparison & equality without large exponent allocations.
+  t.check "validate: 1 == 1.0" (Schema.Validate.jsonNumEq ⟨1, 0⟩ ⟨10, 1⟩)
+  t.check "validate: 0 == 0e-500" (Schema.Validate.jsonNumEq ⟨0, 0⟩ ⟨0, 500⟩)
+  t.check "validate: isJsonInt 1.0" (Schema.Validate.isJsonInt ⟨10, 1⟩ && !Schema.Validate.isJsonInt ⟨15, 1⟩)
+  t.check "validate: 10 < 10.1" (Schema.Validate.jsonNumCmp ⟨10, 0⟩ ⟨101, 1⟩ == .lt)
+  t.check "validate: 100 < 100.01" (Schema.Validate.jsonNumCmp ⟨100, 0⟩ ⟨10001, 2⟩ == .lt)
+  t.check "validate: -2 < -1" (Schema.Validate.jsonNumCmp ⟨-2, 0⟩ ⟨-1, 0⟩ == .lt)
+  t.check "validate: huge exponent 1e-500 > 0" (Schema.Validate.jsonNumCmp ⟨1, 500⟩ ⟨0, 0⟩ == .gt)
+  -- Format checks: date, date-time, uri.
+  t.check "validate: validDate leap years"
+    (Schema.Validate.validDate "2024-02-29" && Schema.Validate.validDate "2000-02-29" &&
+     !Schema.Validate.validDate "2099-02-29" && !Schema.Validate.validDate "2100-02-29")
+  t.check "validate: validDateTime offsets & leap second"
+    (Schema.Validate.validDateTime "2099-01-01T00:00:00+02:00" &&
+     Schema.Validate.validDateTime "2099-01-01T23:59:60Z" &&
+     !Schema.Validate.validDateTime "2099-01-01T10:00:60Z" &&
+     !Schema.Validate.validDateTime "2099-01-01T00:00:00.Z")
+  t.check "validate: validUri"
+    (Schema.Validate.validUri "http://127.0.0.1:7801" &&
+     Schema.Validate.validUri "wss://[::1]:7801/stream" &&
+     !Schema.Validate.validUri "/relative/path" &&
+     !Schema.Validate.validUri "http://a@b@localhost:1" &&
+     !Schema.Validate.validUri "http://127.0.0.1/%ZZ" &&
+     !Schema.Validate.validUri "http://127.0.0.1:7801/[x]" &&
+     !Schema.Validate.validUri "http://[u]@localhost:7801" &&
+     !Schema.Validate.validUri "urn:a[b]")
+  -- Unimplemented assertion keywords and dangling $refs fail compilation cleanly.
+  t.check "validate: compile rejects unimplemented multipleOf keyword"
+    (Schema.Validate.compile (Json.mkObj [("multipleOf", toJson (5 : Nat))])).toOption.isNone
+  t.check "validate: compile rejects unimplemented patternProperties keyword"
+    (Schema.Validate.compile (Json.mkObj [("patternProperties", Json.mkObj [("^a", Json.mkObj [("type", .str "string")])])])).toOption.isNone
+  t.check "validate: compile rejects dangling $ref inside not"
+    (Schema.Validate.compile (Json.mkObj [("not", Json.mkObj [("$ref", .str "#/$defs/typo")])])).toOption.isNone
+  t.check "validate: compile rejects dangling $ref inside $defs"
+    (Schema.Validate.compile (Json.mkObj [
+      ("$defs", Json.mkObj [("a", Json.mkObj [("$ref", .str "#/$defs/missing")])])
+    ])).toOption.isNone
+  -- Direct runtime fail-closed check: a dangling $ref under `not` throws instead of passing.
+  let rawDangling : Schema.Validate.Compiled := {
+    root := match Schema.Validate.compile (Json.mkObj [
+      ("not", Json.mkObj [("$ref", .str "#/$defs/a")]),
+      ("$defs", Json.mkObj [("a", Json.mkObj [("type", .str "string")])])
+    ]) with
+      | .ok c => c.root
+      | .error _ => .bool false
+    defs := {}
+  }
+  t.check "validate: runtime dangling $ref under not fails closed"
+    ((Schema.Validate.validate rawDangling (.str "x")).any fun e => e.keyword == "$ref")
+  -- uniqueItems treats 1 and 1.0 as duplicates and compares objects independent of key order.
+  let uniqueSchema := Json.mkObj [("type", .str "array"), ("uniqueItems", .bool true)]
+  match Schema.Validate.compile uniqueSchema with
+  | .ok compiled =>
+    t.check "validate: uniqueItems refuses 1 and 1.0"
+      (!Schema.Validate.isValid compiled (.arr #[.num ⟨1, 0⟩, .num ⟨10, 1⟩]))
+    t.check "validate: uniqueItems refuses reordered equal objects"
+      (!Schema.Validate.isValid compiled (.arr #[
+        Json.mkObj [("a", toJson (1 : Nat)), ("b", toJson (2 : Nat))],
+        Json.mkObj [("b", toJson (2 : Nat)), ("a", toJson (1 : Nat))]
+      ]))
+    t.check "validate: uniqueItems accepts distinct items"
+      (Schema.Validate.isValid compiled (.arr #[toJson (1 : Nat), toJson (2 : Nat)]))
+  | .error _ => t.check "validate: uniqueItems schema compiles" false
+  -- Recursive $ref fails closed at maxDepth rather than overflowing, including inside `not` and `if`.
+  let recSchema := Json.mkObj [
+    ("$ref", .str "#/$defs/node"),
+    ("$defs", Json.mkObj [("node", Json.mkObj [
+      ("type", .str "object"),
+      ("properties", Json.mkObj [("next", Json.mkObj [("$ref", .str "#/$defs/node")])])
+    ])])
+  ]
+  match Schema.Validate.compile recSchema with
+  | .ok compiled =>
+    let deep := (List.range 70).foldl (init := Json.mkObj []) fun acc _ => Json.mkObj [("next", acc)]
+    let errs := Schema.Validate.validate compiled deep
+    t.check "validate: cyclic depth limit fails closed"
+      (errs.any fun e => e.keyword == "depth")
+  | .error _ => t.check "validate: recursive schema compiles" false
+  let notRecSchema := Json.mkObj [
+    ("not", Json.mkObj [("$ref", .str "#/$defs/node")]),
+    ("$defs", Json.mkObj [("node", Json.mkObj [
+      ("type", .str "object"),
+      ("properties", Json.mkObj [("next", Json.mkObj [("$ref", .str "#/$defs/node")])])
+    ])])
+  ]
+  match Schema.Validate.compile notRecSchema with
+  | .ok compiled =>
+    let deep := (List.range 70).foldl (init := Json.mkObj []) fun acc _ => Json.mkObj [("next", acc)]
+    let errs := Schema.Validate.validate compiled deep
+    t.check "validate: depth limit inside `not` fails closed"
+      (errs.any fun e => e.keyword == "depth")
+  | .error _ => t.check "validate: not-recursive schema compiles" false
+  -- Regex match/depth limit inside `not` fails closed instead of flipping to a pass.
+  let notSlowRegex := Json.mkObj [("not", Json.mkObj [("pattern", .str "(a|aa)+$")])]
+  match Schema.Validate.compile notSlowRegex with
+  | .ok compiled =>
+    let evil := "".pushn 'a' 40 ++ "b"
+    let errs := Schema.Validate.validate compiled (.str evil)
+    t.check "validate: regex limit inside `not` fails closed"
+      (errs.any fun e => e.keyword == "pattern")
+  | .error _ => t.check "validate: not-slow-regex schema compiles" false
+  -- Deeply nested schema fails compilation cleanly at maxDepth.
+  let deepSchema := (List.range 135).foldl (init := Json.mkObj [("type", .str "string")])
+    fun acc _ => Json.mkObj [("not", acc)]
+  t.check "validate: schema compile enforces maxDepth"
+    (Schema.Validate.compile deepSchema).toOption.isNone
+  -- Deeply nested document under uniqueItems fails closed at maxDepth.
+  match Schema.Validate.compile uniqueSchema with
+  | .ok compiled =>
+    let deepVal := (List.range 135).foldl (init := Json.mkObj []) fun acc _ => Json.mkObj [("a", acc)]
+    let errs := Schema.Validate.validate compiled (.arr #[deepVal])
+    t.check "validate: uniqueItems enforces maxDepth"
+      (errs.any fun e => e.keyword == "depth")
+  | .error _ => t.check "validate: uniqueItems depth check" false
+
+def runConformSuite (t : Tally) (full : Bool) : IO Unit := do
+  let ctx ← loadConformContext
+  everyFixtureMatchesItsSchema t ctx
+  schemaCasesHold t ctx
+  if full then
+    casesCoverTheContract t ctx
+    fixtureActionsNameDeclaredCommands t
+    conformErrorShapesLeakNoValues t ctx
+    validatorEdgeCases t
+  conformFailsOnPlantedBadTime t ctx
+  conformFailsOnProcessWithoutAnchorFields t ctx
+  conformFixtureRecallLeaksNoValues t ctx
+  conformOutputs t ctx
+
+public def main (args : List String) : IO UInt32 := do
   let t : Tally := { total := ← IO.mkRef 0, failed := ← IO.mkRef 0 }
-  fixtures t
-  refusals t
-  headerChecks t
-  acceptedCases t
-  schemaDrift t
-  pagedFixtures t
-  walks t
-  closedItems t
-  verbs t
-  logs t
-  hashes t
-  processUids t
-  redaction t
-  tokens t
-  peerUids t
-  unixPeers t
-  let total ← t.total.get
-  let failed ← t.failed.get
-  IO.println s!"lake test: {total} checks, {failed} failed"
-  return if failed == 0 then 0 else 1
+  match args with
+  | ["conform"] =>
+    runConformSuite t false
+    let total ← t.total.get
+    let failed ← t.failed.get
+    IO.println s!"conform (Lean): {total} checks, {failed} failed"
+    return if failed == 0 then 0 else 1
+  | [] =>
+    fixtures t
+    refusals t
+    headerChecks t
+    acceptedCases t
+    schemaDrift t
+    pagedFixtures t
+    walks t
+    closedItems t
+    verbs t
+    logs t
+    hashes t
+    processUids t
+    redaction t
+    scanAndPathFilter t
+    tokens t
+    peerUids t
+    unixPeers t
+    runConformSuite t true
+    let total ← t.total.get
+    let failed ← t.failed.get
+    IO.println s!"lake test: {total} checks, {failed} failed"
+    return if failed == 0 then 0 else 1
+  | _ =>
+    IO.eprintln "usage: safehouseTest [conform]"
+    return 2

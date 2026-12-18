@@ -13,7 +13,7 @@ import threading
 WARNINGS = [
     "-Werror", "-Wall", "-Wextra", "-Wincompatible-pointer-types", "-Wstrict-prototypes",
 ]
-THREADED = {"exec", "file", "zip"}
+THREADED = {"exec", "file", "unix", "zip"}
 LIBS = ["-lcurl", "-lzip", "-lpthread"]
 EXPORT_RE = re.compile(r"\bLEAN_EXPORT\b[^;{}()]*?\b([A-Za-z_]\w*)\s*\(")
 PROTO_RE = re.compile(

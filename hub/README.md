@@ -47,12 +47,12 @@ It makes no outbound network calls off the host and calls no language model.
   connects non-blockingly with a bounded timeout over a pinned directory/socket inode and verifies
   `SO_PEERCRED` to the desktop-session `safehouse-notify` user unit
   (`safehouse-hub-lean notify-daemon`), sending only a closed 64-byte wire line
-  (`v1 <incidents> <none|high|critical|fatal> <health>\n`). `safehouse-notify` verifies
-  `SO_PEERCRED` (allowing only `User=safehouse`), formats fixed words and normal urgency
-  itself, and invokes `/usr/bin/notify-send` (or `/usr/bin/busctl --user`) in a cleared
-  environment (`DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` only, 5 s timeout,
-  process-group kill). `run --notifier <absolute-path>` remains pluggable for tests and
-  standalone runs.
+  (`v1 <incidents> <none|high|critical|fatal> <health>\n`, or `v1 ping\n` for quiet-pass
+  recovery). `safehouse-notify` verifies `SO_PEERCRED` (allowing only `User=safehouse`), formats
+  fixed words and normal urgency itself, and invokes `/usr/bin/busctl --user` (or
+  `/usr/bin/notify-send` when configured via `--backend`) in a cleared environment
+  (`DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` only, 5 s timeout, process-group kill).
+  `run --notifier <absolute-path>` remains pluggable for tests and standalone runs.
 
 ## What the hub needs from a gateway
 
@@ -150,11 +150,13 @@ Systemd unit templates live under [`deploy/systemd/`](deploy/systemd/) and
   `PrivateDevices=yes`, `MemoryDenyWriteExecute=yes`, `NoNewPrivileges=yes`, `UMask=0077`,
   `SystemCallFilter=@system-service`, `SystemCallErrorNumber=EPERM`, `MemoryMax=1G`,
   `LimitCORE=0`, `CoredumpFilter=0`, `WatchdogSec=10min`.
-- **`safehouse-notify.socket` + `safehouse-notify.service`** (desktop-session user units):
-  binds `/run/safehouse-notify/notify.sock` (`0660`, group `safehouse-notify`, inside `0750`
-  `/run/safehouse-notify`), accepts only `SO_PEERCRED`-verified peers running as
-  `User=safehouse` (`Group=safehouse`), parses only fixed severity/count enums, and calls
-  `/usr/bin/notify-send` (or `/usr/bin/busctl --user`) with fixed words and normal urgency.
+- **`safehouse-notify.socket` + `safehouse-notify.service`** (desktop-session user units, bound
+  to `graphical-session.target`): binds `/run/safehouse-notify/notify.sock` (`0660`, group
+  `safehouse-notify`, inside `0750` `/run/safehouse-notify`), accepts only
+  `SO_PEERCRED`-verified peers running as `User=safehouse` (`Group=safehouse`), parses only fixed
+  severity/count enums (plus exact `v1 ping\n` for D-Bus readiness recovery), and calls
+  `/usr/bin/busctl --user` (`org.freedesktop.Notifications`, with `--backend /usr/bin/notify-send`
+  also supported) with fixed words and normal urgency.
 - **Network:** `AF_UNIX` only (`RestrictAddressFamilies=AF_UNIX`); nothing leaves the host.
 
 To read an authenticated endpoint manually without placing the token on a command line:

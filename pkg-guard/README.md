@@ -18,24 +18,27 @@ Nothing about your installs or projects leaves the machine.
 - **`pkg-guard audit`** checks versions pinned in lockfiles under configured project roots
   and packages installed on the host against the local indexes, completely offline.
 - **Structured reads and review commands** (`list`, `attention`, `status`, `advisories`,
-  `accept`, `reopen`) expose findings in OCSF 2004 / safehouse contract shapes, declared
-  in [`safehouse.module.toml`](safehouse.module.toml).
+  `accept`, `reopen`, `observe`) expose findings in OCSF 2004 / safehouse contract shapes,
+  declared in [`safehouse.module.toml`](safehouse.module.toml).
+- **Split-UID shim-bypass watcher (`pkg-guard watch` / `pkg-guard observe`)** polls
+  `traffic-sniffer`'s `AF_UNIX` API (`SO_PEERCRED`-verified) every 15 minutes as
+  `User=safehouse` (`ProtectHome=yes`, `RestrictAddressFamilies=AF_UNIX`), identifies
+  unshimmed package installs, and submits validated package observations (never command
+  lines or URLs) through the gateway's batch bridge (`[commands.observe]`) to raise `High`
+  `pkg.installed` findings on OSV hits and `Medium` on unpinned hits or agent-origin
+  unshimmed installs.
 
 One binary, written in Lean 4 with small C shims (`libcurl`, `libzip`, file locking/atomic
-writes and `execv`/`execve`). The five install shims are symlinks to the same binary, dispatched on
-`argv[0]`.
-
-> **Note on `watch`:** an earlier `pkg-guard watch` subcommand read process-execution
-> events from a separate local traffic sniffer to detect installs that bypassed the shims.
-> Neither the traffic sniffer nor `pkg-guard watch` is included in this public set; the
-> event fold still reads historical observed findings if present in `events.jsonl`.
+writes, `execv`/`execve` and deadline-bounded Unix socket I/O). The five install shims are
+symlinks to the same binary, dispatched on `argv[0]`.
 
 ## Build and install standalone
 
 Building requires Lean 4 and Lake matching [`lean/lean-toolchain`](lean/lean-toolchain)
 (via [elan](https://github.com/leanprover/elan)), Clang, and system development packages
-`libcurl4-openssl-dev`, `libzip-dev` and `libpcre2-dev` (for `safehouse-core`). The built
-binary needs no Lean installation at runtime.
+`libcurl4-openssl-dev`, `libzip-dev` and `libpcre2-dev` (for `safehouse-core`). Running
+`lake test` or `./check.sh` also requires `python3`. The built binary needs no Lean or
+Python installation at runtime.
 
 ```sh
 cd lean && lake build
@@ -148,7 +151,11 @@ following symlinks.
     release from `/etc/os-release`.
   - Go binaries in `~/go/bin` and `~/.local/bin`, parsed directly in Lean from each ELF
     binary's `.go.buildinfo` section (no `go` subprocess required).
-  - `uv tool list` (PyPI, offline) and `npm ls -g --json` (npm, offline).
+  - Global npm packages under nvm (`$NVM_DIR/versions/node/*/lib/node_modules`, else
+    `~/.nvm/versions/node/*/lib/node_modules`), parsed directly in Lean from each package's
+    `package.json` without needing `npm` on systemd's `PATH` (merged with `npm ls -g --json`
+    when present; no host paths appear in findings or attention items).
+  - `uv tool list` (PyPI, offline).
   - Any absent or failing host source is skipped, counted in the log line, and its
     previously open findings stay open rather than closing prematurely.
 - **Severity:** High for a known-malicious version or a CVE on CISA's KEV list, Medium for
@@ -171,9 +178,11 @@ following symlinks.
   `pkg.unread_lockfiles` with counts only and never paths when lockfiles could not be
   read). Supports cursor pagination via `SAFEHOUSE_READ_CURSOR` and `SAFEHOUSE_READ_LIMIT`.
 - **`status --json`** emits the safehouse contract batch status: `last_run`, `waiting`,
-  `rule_counts` over 30 days, and `coverage` signals (`index_age` limit 7 days,
-  `unreadable_lockfiles` limit 0). A run still marked `running` after 2 hours reads
-  `failed`.
+  `rule_counts` over 30 days, `coverage` signals (`index_age` limit 7 days,
+  `unreadable_lockfiles` limit 0), and `fixture_recall` rows (`{rule, fired, fixtures,
+  checked_at}`) evaluated offline against synthetic `MAL-2099-*` / `*-2099-*` fixtures for
+  `pkg.malicious_package`, `pkg.vulnerable_package` and `pkg.installed`. A run still marked
+  `running` after 2 hours reads `failed`.
 - **`accept` and `reopen`** append an Update event (Suppressed with label `benign`, or
   New without label; `test` findings keep `test`) to `events.jsonl` for an install uid or
   to `audit-events.jsonl` for an audit uid. A new blocked install attempt reopens an
@@ -205,6 +214,37 @@ systemctl --user enable --now pkg-guard-update.timer
 Run `pkg-guard update` once manually before relying on the shims, and create
 `~/.config/pkg-guard/audit-roots` with the project directories you want audited.
 
+### Optional split-UID shim-bypass timer (`User=safehouse`)
+
+When running alongside `traffic-sniffer` and `safehouse-gateway` (`safehouse-batch.socket`),
+[`deploy/systemd/pkg-guard-watch.service`](deploy/systemd/pkg-guard-watch.service) and
+[`deploy/systemd/pkg-guard-watch.timer`](deploy/systemd/pkg-guard-watch.timer) run
+`/usr/local/libexec/pkg-guard watch` every 15 minutes as `User=safehouse` with
+`ProtectHome=yes`, `ProtectSystem=strict`, `StateDirectory=pkg-guard-watch` (`0700`), and
+`RestrictAddressFamilies=AF_UNIX`. The service reads `/etc/safehouse/write.token`, verifies
+`/run/safehouse/sniff-api.sock` and `/run/safehouse/gateway.sock` via pinned `SO_PEERCRED`
+checks, and submits unshimmed installs through `[commands.observe]` without storing command
+lines, URLs or host paths.
+
+```sh
+sudo install -D -m 0755 lean/.lake/build/bin/pkg-guard /usr/local/libexec/pkg-guard
+sudo install -D -m 0644 -t /etc/systemd/system \
+  deploy/systemd/pkg-guard-watch.service \
+  deploy/systemd/pkg-guard-watch.timer
+sudo systemctl daemon-reload
+sudo systemctl enable --now pkg-guard-watch.timer
+```
+
+Undo:
+
+```sh
+sudo systemctl disable --now pkg-guard-watch.timer
+sudo rm -f /etc/systemd/system/pkg-guard-watch.service \
+           /etc/systemd/system/pkg-guard-watch.timer \
+           /usr/local/libexec/pkg-guard
+sudo systemctl daemon-reload
+```
+
 ## What it reads, writes and downloads
 
 - **Writes (data directory):** `$XDG_DATA_HOME/pkg-guard`, else
@@ -219,8 +259,11 @@ Run `pkg-guard update` once manually before relying on the shims, and create
   package-manager cutoff configs (`.npmrc`, `pip.conf`, `uv.toml`, `pyproject.toml`),
   lockfiles under those roots,
   `/etc/os-release`, `/proc/sys/kernel/osrelease`, `/var/lib/dpkg/status`, ELF headers of
-  regular files in `~/go/bin` and `~/.local/bin`, and offline output of `uv tool list` and
-  `npm ls -g --json`.
+  regular files in `~/go/bin` and `~/.local/bin`, nvm global `package.json` files under
+  `$NVM_DIR/versions/node` (or `~/.nvm/versions/node`), and offline output of `uv tool list`
+  and `npm ls -g --json` when present. `pkg-guard watch` (when installed as a `User=safehouse`
+  system timer) reads `/etc/safehouse/write.token`, its `0700` cursor file under
+  `/var/lib/pkg-guard-watch/`, and `/run/safehouse/{sniff-api,gateway}.sock` over `AF_UNIX`.
 - **Downloads (public data only):** whole OSV ecosystem exports (`all.zip`,
   `modified_id.csv`, changed record JSONs) and CISA's KEV JSON catalogue. It never calls
   the OSV query API and never sends any package name, lockfile or path off the host.

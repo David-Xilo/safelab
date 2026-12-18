@@ -23,6 +23,18 @@
       },
       "if": { "properties": { "unit": { "const": "ratio" } } },
       "then": { "properties": { "value": { "maximum": 1 }, "limit": { "maximum": 1 } } }
+    },
+    "fixture_recall": {
+      "type": "object",
+      "description": "Synthetic fixture recall for one rule: how many of the rule's fixtures fired. fired must be at most fixtures and each rule appears at most once (rules the schema cannot check; the core's recall check holds them); no captured data",
+      "propertyNames": { "not": { "enum": ["__proto__", "constructor", "prototype"] }, "pattern": "^[^\\x00-\\x1f\\x7f-\\x9f]+$" },
+      "required": ["rule", "fired", "fixtures"],
+      "properties": {
+        "rule": { "type": "string", "pattern": "^[!#-\\[\\]-~]{1,200}$", "description": "The rule key, finding_info.analytic.uid; unique in the list, no captured data" },
+        "fired": { "type": "integer", "minimum": 0, "description": "Fixtures for this rule that fired (0 to fixtures)" },
+        "fixtures": { "type": "integer", "minimum": 1, "description": "Total synthetic fixtures run for this rule (at least 1)" },
+        "checked_at": { "type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?Z$", "description": "When these fixtures were checked (UTC)" }
+      }
     }
   },
   "properties": {
@@ -74,6 +86,11 @@
       "type": "array",
       "description": "What the module can see of its input. Optional; a module without it reports no coverage. A signal over its limit needs a state that is not healthy and its name in reason (a rule the schema cannot check; the core's coverage check holds it)",
       "items": { "$ref": "#/$defs/signal" }
+    },
+    "fixture_recall": {
+      "type": "array",
+      "description": "Per-rule synthetic fixture recall. Optional; a module without it reports no fixture recall. fired must be at most fixtures and each rule appears at most once (rules the schema cannot check; the core's recall check holds them)",
+      "items": { "$ref": "#/$defs/fixture_recall" }
     }
   }
 }

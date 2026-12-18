@@ -1,6 +1,6 @@
 //! The contract's JSON Schemas (`contract/schemas/`) and the shared OCSF exports
 //! (`contract/ocsf/`), embedded, and validation against them. Validators compile once, on
-//! first use, and assert `format` (a `date-time` must be a real time), as Go's do.
+//! first use, and assert `format` (a `date-time` must be a real time), as Lean's do.
 
 use std::sync::OnceLock;
 

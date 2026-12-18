@@ -4,6 +4,7 @@ import Hub.Kinds
 import Hub.Json
 import Hub.Time
 import Hub.Member
+import Hub.Recall
 import Hub.Replay
 import Hub.Modules
 import Hub.Mappers

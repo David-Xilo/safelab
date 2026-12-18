@@ -1,6 +1,6 @@
 #!/bin/sh
 # The conformance runner: checks every fixture, and the read outputs in DIR when given,
-# against the schemas cases/schemas.json gives each file name's prefix, in Go and in Rust
+# against the schemas cases/schemas.json gives each file name's prefix, in Lean and in Rust
 # at this checkout's tag. A report names the file, the path and the keyword, never a value.
 #
 #   contract/conform.sh [DIR]
@@ -26,12 +26,11 @@ fi
 cd "$root"
 echo "conform: at $(git describe --tags --always --dirty 2>/dev/null || echo 'an untagged copy')"
 failed=""
-go test -count=1 -v ./contract/ -run 'TestEveryFixtureMatchesItsSchema|TestSchemaCases|TestConform' ||
-	failed="$failed Go"
+(cd lean && lake exe safehouseTest conform) || failed="$failed Lean"
 (cd rust && cargo test --quiet --features schema --test contract -- --nocapture \
 	every_fixture_matches_its_schema schema_cases_hold conform_) || failed="$failed Rust"
 if [ -n "$failed" ]; then
 	echo "conform: failed in$failed"
 	exit 1
 fi
-echo "conform: passed in Go and Rust"
+echo "conform: passed in Lean and Rust"

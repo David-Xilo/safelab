@@ -11,6 +11,9 @@ import PkgGuard.Audit
 import PkgGuard.Events
 import PkgGuard.Cooldown
 import PkgGuard.Shim
+import PkgGuard.Observe
+import PkgGuard.Watch
+import PkgGuard.Recall
 import PkgGuard.Reads
 import PkgGuard.Lookup
 import PkgGuard.AuditRun

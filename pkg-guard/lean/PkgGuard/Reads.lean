@@ -1,5 +1,7 @@
 import PkgGuard.Shim
 import PkgGuard.AuditRun
+import PkgGuard.Observe
+import PkgGuard.Recall
 import Safehouse.Attention
 
 /-!
@@ -120,7 +122,8 @@ def installItem (r : Events.Record) : Option Item := do
     labels := if r.label.isEmpty then none else some #[r.label],
     firstSeen := contractTime? r.firstSeen, lastSeen := contractTime? r.lastSeen,
     closedAt := if r.isOpen then none else contractTime? r.closedAt,
-    count := some r.count, nextStep := some (Shim.nextStep r.matchKind),
+    count := some r.count,
+    nextStep := some (if r.action == "observed" then Observe.nextStep r.matchKind else Shim.nextStep r.matchKind),
     entities := if entities.isEmpty then none else some entities.toArray }
 
 /-- The hub/contract family for an audit finding. -/
@@ -407,7 +410,8 @@ def status (s : Seen) (folds : List Events.Fold) : Safehouse.Status.Batch :=
     coverage := some #[
       { name := "index_age", value := age, limit := jsonNat staleSecs.toNat, unit := .seconds },
       { name := "unreadable_lockfiles", value := s.lastAuditRead.bind unreadable |>.map jsonNat,
-        limit := jsonNat 0, unit := .count }] }
+        limit := jsonNat 0, unit := .count }],
+    fixtureRecall := some (Recall.fixtureRecall s.now) }
 
 def seen (dir : FilePath) : IO Seen := do
   let index ← if ← (Store.metaPath dir).pathExists then pure (← Store.loadMeta dir).toOption else pure none

@@ -438,9 +438,11 @@ def link (db : Db) (now : Ts) : IO Linking :=
 
 private def departingPrefix : String := "departing/"
 
-/-- Members of a module the registry no longer lists are closed only after two consecutive passes
-without it and only when every `/overview` entry comes from a valid manifest (`Link.departStep`,
-proved by `Link.close_after_two_passes`). Pending departures persist in `cursors` under
+/-- Members and stored `recall/<module>` rows of a module the registry no longer lists are cleared
+only after two consecutive passes without it and only when every `/overview` entry comes from a
+valid manifest (`Link.departStep`, proved by `Link.close_after_two_passes`). Tracking stored recall
+modules alongside open members ensures a module that departs with zero open findings still has its
+stale `recall/<module>` row deleted. Pending departures persist in `cursors` under
 `departing/<module>` so restarts and one-shot `ingest` runs keep the count without a schema
 migration. -/
 def closeDeparted (db : Db) (entries : List Link.RegistryEntry) (now : Ts) :
@@ -454,7 +456,11 @@ def closeDeparted (db : Db) (entries : List Link.RegistryEntry) (now : Ts) :
     let openModules ← rows db
       s!"SELECT DISTINCT module FROM members WHERE status_id IN {Ocsf.openStatuses} ORDER BY module"
       #[] (·.text 0)
-    let decision := Link.departStep entries pending openModules.toList
+    let recallModules ← Store.recallModules db
+    let tracked : List String :=
+      ((openModules ++ recallModules).foldl (init := #[]) fun acc m =>
+        if acc.contains m then acc else acc.push m).toList
+    let decision := Link.departStep entries pending tracked
     for key in pendingKeys do
       let mod := (key.drop departingPrefix.length).toString
       if !decision.nextPending.contains mod then
@@ -482,7 +488,9 @@ def closeDeparted (db : Db) (entries : List Link.RegistryEntry) (now : Ts) :
             #[.text stamp, .text incident]
           changed := changed.push {
             incident, kind := "closed", member := some (finding module uid), reason := some left }
-      modules := modules.push module
+      Store.deleteRecall db module
+      if !held.isEmpty then
+        modules := modules.push module
     record db changed now
     return (closed, modules)
 

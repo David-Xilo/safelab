@@ -1,0 +1,12 @@
+{
+  "contract_version": "0.1",
+  "module": "pkg-guard",
+  "version": "0.4.0",
+  "state": "idle",
+  "last_run": null,
+  "waiting": [],
+  "fixture_recall": [
+    { "rule": "pkg.malicious_package", "fired": 1, "fixtures": 1 },
+    { "rule": "pkg.malicious_package", "fired": 2, "fixtures": 2 }
+  ]
+}

@@ -1,5 +1,6 @@
 import Hub.Member
 import Hub.Ocsf
+import Hub.Recall
 import Hub.Replay
 import Hub.Sqlite
 import Hub.Time
@@ -446,5 +447,49 @@ def setCursor (db : Db) (module : String) (c : Cursor) : IO Unit :=
     "INSERT OR REPLACE INTO cursors (module, status, read_at, complete)
      VALUES (?1, ?2, ?3, ?4)"
     #[.text module, .text c.status, .text c.readAt, .ofNat (if c.complete then 1 else 0)]
+
+/-- Prefix in `cursors` for per-module synthetic fixture recall rows (`recall/<module>`), kept
+alongside `departing/<module>` so restarts and one-shot `ingest` / `check` runs share recall state
+without bumping SQLite schema version 11. `Health.seed` ignores keys containing `/`. -/
+def recallPrefix : String := "recall/"
+
+/-- Persists validated `fixture_recall` rows for `module` under `cursors` (`recall/<module>`),
+clearing any stored row when absent, empty, or invalid (fail-closed). Writes only on change. -/
+def setRecall (db : Db) (module : String) (rows : Option (Array Recall.Entry)) (now : String) :
+    IO Unit := do
+  if module.isEmpty || module.contains '/' then return
+  let key := recallPrefix ++ module
+  let held ← row? db "SELECT status FROM cursors WHERE module = ?1" #[.text key] (·.text 0)
+  match rows with
+  | some entries =>
+    if entries.isEmpty then
+      if held.isSome then
+        execute db "DELETE FROM cursors WHERE module = ?1" #[.text key]
+    else
+      let encoded := Recall.render entries
+      if held != some encoded then
+        execute db
+          "INSERT OR REPLACE INTO cursors (module, status, read_at, complete)
+           VALUES (?1, ?2, ?3, 1)"
+          #[.text key, .text encoded, .text now]
+  | none =>
+    if held.isSome then
+      execute db "DELETE FROM cursors WHERE module = ?1" #[.text key]
+
+def deleteRecall (db : Db) (module : String) : IO Unit := do
+  if module.isEmpty || module.contains '/' then return
+  execute db "DELETE FROM cursors WHERE module = ?1" #[.text (recallPrefix ++ module)]
+
+/-- All stored `(module, json)` fixture-recall rows from `cursors`. -/
+def recalls (db : Db) : IO (Array (String × String)) := do
+  let found ← rows db "SELECT module, status FROM cursors WHERE module GLOB 'recall/*'" #[]
+    fun st => do return (← st.text 0, ← st.text 1)
+  return found.map fun (key, status) => ((key.drop recallPrefix.length).toString, status)
+
+/-- Module names that currently hold a stored `recall/<module>` row in `cursors`. -/
+def recallModules (db : Db) : IO (Array String) := do
+  let found ← rows db "SELECT module FROM cursors WHERE module GLOB 'recall/*' ORDER BY module" #[]
+    (·.text 0)
+  return found.map fun key => (key.drop recallPrefix.length).toString
 
 end Hub.Store

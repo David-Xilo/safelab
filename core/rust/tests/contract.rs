@@ -1,4 +1,4 @@
-//! The Go tests check the same fixtures and read the same `contract/cases/schemas.json`.
+//! The Lean tests check the same fixtures and read the same `contract/cases/schemas.json`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,8 +11,8 @@ use safehouse_core::logcap;
 use safehouse_core::ocsf::{Metadata, OCSF_VERSION, Product, Remediation, SeverityId, label};
 use safehouse_core::schema::{self, Schema};
 use safehouse_core::status::{
-    BatchStatus, CONTRACT_VERSION, DaemonStatus, LABEL_NONE, RuleCount, Signal, SignalUnit,
-    coverage_reason, rule_findings_metric,
+    BatchStatus, CONTRACT_VERSION, DaemonStatus, FixtureRecall, LABEL_NONE, RuleCount, Signal,
+    SignalUnit, coverage_reason, fixture_recall_error, rule_findings_metric,
 };
 use safehouse_core::unix_peer::MAX_SOCKET_PATH_BYTES;
 use serde::Deserialize;
@@ -42,8 +42,8 @@ struct Cases {
 }
 
 /// One document, inline or as a file under `fixtures/`. A refused case may name the path
-/// the schema refuses at, or the words of the coverage clause when the schema accepts it
-/// and only that clause refuses it.
+/// the schema refuses at, or the words of the coverage / fixture_recall clause when the
+/// schema accepts it and only that clause refuses it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
@@ -52,6 +52,7 @@ struct Case {
     fixture: Option<String>,
     at: Option<String>,
     coverage: Option<String>,
+    fixture_recall: Option<String>,
 }
 
 impl Case {
@@ -114,11 +115,60 @@ fn coverage_error(schema: Schema, doc: &Value) -> Option<String> {
     }
 }
 
+/// Value-free fixture-recall check for the conformance runner: names only the row index
+/// and the clause broken, never a rule string or count from the checked document.
+fn fixture_recall_problem(rows: &[FixtureRecall]) -> Option<String> {
+    let mut seen: std::collections::HashSet<&str> =
+        std::collections::HashSet::with_capacity(rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        if !seen.insert(row.rule.as_str()) {
+            return Some(format!("at /fixture_recall/{i}: rule is listed twice"));
+        }
+        if row.fixtures == 0 {
+            return Some(format!(
+                "at /fixture_recall/{i}: fixtures must be at least 1"
+            ));
+        }
+        if row.fired > row.fixtures {
+            return Some(format!("at /fixture_recall/{i}: fired exceeds fixtures"));
+        }
+    }
+    None
+}
+
+fn fixture_recall_problem_for_schema(schema: Schema, doc: &Value) -> Option<String> {
+    let rows = match schema {
+        Schema::Status => match serde_json::from_value::<DaemonStatus>(doc.clone()) {
+            Ok(s) => s.fixture_recall,
+            Err(_) => return Some("unreadable".into()),
+        },
+        Schema::BatchStatus => match serde_json::from_value::<BatchStatus>(doc.clone()) {
+            Ok(s) => s.fixture_recall,
+            Err(_) => return Some("unreadable".into()),
+        },
+        _ => return None,
+    };
+    rows.as_deref().and_then(fixture_recall_problem)
+}
+
+/// The fixture-recall clause on a daemon or batch status; other documents have none.
+fn fixture_recall_check(schema: Schema, doc: &Value) -> Option<String> {
+    match schema {
+        Schema::Status => serde_json::from_value::<DaemonStatus>(doc.clone())
+            .unwrap()
+            .fixture_recall_error(),
+        Schema::BatchStatus => serde_json::from_value::<BatchStatus>(doc.clone())
+            .unwrap()
+            .fixture_recall_error(),
+        _ => None,
+    }
+}
+
 /// The conformance runner (`contract/conform.sh` runs these tests): every file in `dir`
 /// matches the schemas its name's prefix names in `cases/schemas.json`. Returns how many it
 /// checked and one line per problem, the file, the path in it and the keyword that refused
 /// it, never a value, so a report on a module's real output carries no captured data. The
-/// Go suite runs the same checks with its own validator.
+/// Lean suite runs the same checks with its own validator.
 fn conform(dir: &Path) -> (usize, Vec<String>) {
     let cases = schema_cases();
     let mut checked = 0;
@@ -152,10 +202,13 @@ fn conform(dir: &Path) -> (usize, Vec<String>) {
         for path in &prefix.schemas {
             let schema = schema_at(path);
             let shapes = schema::error_shapes(schema, &doc);
-            if shapes.is_empty()
-                && let Some(e) = coverage_error(schema, &doc)
-            {
-                problems.push(format!("{name}: coverage: {e}"));
+            if shapes.is_empty() {
+                if let Some(e) = coverage_error(schema, &doc) {
+                    problems.push(format!("{name}: coverage: {e}"));
+                }
+                if let Some(e) = fixture_recall_problem_for_schema(schema, &doc) {
+                    problems.push(format!("{name}: fixture_recall: {e}"));
+                }
             }
             problems.extend(
                 shapes
@@ -309,6 +362,89 @@ fn conform_fails_on_a_process_without_its_anchor_fields() {
     }
 }
 
+/// Conformance reports for `fixture_recall` violations never quote the row's `rule` value
+/// or counts, matching `contract/README.md` and `contract/conform.sh`.
+#[test]
+fn conform_fixture_recall_errors_never_leak_values() {
+    use serde_json::json;
+
+    let dir = std::env::temp_dir().join(format!(
+        "safehouse-conform-{}-recall-noleak",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _guard = Copy(dir.clone());
+
+    let canary_over = "CANARY_RULE_OVER_918273645";
+    let canary_dup = "CANARY_RULE_DUP_918273645";
+    let canary_zero = "CANARY_RULE_ZERO_918273645";
+
+    let mut status_doc = read_fixture("status-sniffer.json");
+    status_doc["fixture_recall"] = json!([
+        {"rule": canary_over, "fired": 99, "fixtures": 42}
+    ]);
+    std::fs::write(
+        dir.join("status-recall-noleak.json"),
+        status_doc.to_string(),
+    )
+    .unwrap();
+
+    let mut batch_doc = read_fixture("batch-status-pkg-guard.json");
+    batch_doc["fixture_recall"] = json!([
+        {"rule": canary_dup, "fired": 11, "fixtures": 22},
+        {"rule": canary_dup, "fired": 33, "fixtures": 44}
+    ]);
+    std::fs::write(
+        dir.join("batch-status-recall-noleak.json"),
+        batch_doc.to_string(),
+    )
+    .unwrap();
+
+    let (checked, problems) = conform(&dir);
+    assert_eq!(checked, 2);
+    assert_eq!(problems.len(), 2, "{problems:#?}");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("status-recall-noleak.json")
+                && p.contains("at /fixture_recall/0: fired exceeds fixtures")),
+        "{problems:#?}"
+    );
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("batch-status-recall-noleak.json")
+                && p.contains("at /fixture_recall/1: rule is listed twice")),
+        "{problems:#?}"
+    );
+    for p in &problems {
+        for forbidden in [canary_over, canary_dup, "99", "42", "11", "22", "33", "44"] {
+            assert!(
+                !p.contains(forbidden),
+                "conform problem leaked {forbidden:?}: {p}"
+            );
+        }
+    }
+
+    let zero_row = FixtureRecall {
+        rule: canary_zero.into(),
+        fired: 0,
+        fixtures: 0,
+        checked_at: None,
+        extra: Default::default(),
+    };
+    let zero_msg = fixture_recall_problem(std::slice::from_ref(&zero_row)).unwrap();
+    assert!(
+        zero_msg.contains("at /fixture_recall/0: fixtures must be at least 1"),
+        "{zero_msg}"
+    );
+    assert!(
+        !zero_msg.contains(canary_zero),
+        "fixture_recall_problem leaked rule: {zero_msg}"
+    );
+}
+
 /// Every document in `contract/cases/schemas.json` gets the verdict the file gives it.
 #[test]
 fn schema_cases_hold() {
@@ -323,6 +459,11 @@ fn schema_cases_hold() {
             let reason = &case.reason;
             assert_eq!(schema::check(schema, &doc), None, "{path}: {reason:?}");
             assert_eq!(coverage_error(schema, &doc), None, "{path}: {reason:?}");
+            assert_eq!(
+                fixture_recall_check(schema, &doc),
+                None,
+                "{path}: {reason:?}"
+            );
         }
         for case in &cases.refuse {
             let doc = case.document();
@@ -337,6 +478,18 @@ fn schema_cases_hold() {
                 assert!(
                     error.as_deref().is_some_and(|e| e.contains(want)),
                     "{path}: coverage check gave {error:?} for {reason:?}, want {want:?}"
+                );
+                continue;
+            }
+            if let Some(want) = &case.fixture_recall {
+                assert!(
+                    errors.is_empty(),
+                    "{path} should leave {reason:?} to the fixture_recall check: {errors:?}"
+                );
+                let error = fixture_recall_check(schema, &doc);
+                assert!(
+                    error.as_deref().is_some_and(|e| e.contains(want)),
+                    "{path}: fixture_recall check gave {error:?} for {reason:?}, want {want:?}"
                 );
                 continue;
             }
@@ -677,6 +830,7 @@ fn status_types_round_trip_fixtures_and_accepted_cases() {
         "status-sniffer.json",
         "status-degraded.json",
         "status-coverage.json",
+        "status-recall.json",
     ] {
         let doc = read_fixture(name);
         let typed: DaemonStatus = serde_json::from_value(doc.clone()).unwrap();
@@ -686,6 +840,7 @@ fn status_types_round_trip_fixtures_and_accepted_cases() {
         "batch-status-example-batch.json",
         "batch-status-pkg-guard.json",
         "batch-status-stale-index.json",
+        "batch-status-recall.json",
     ] {
         let doc = read_fixture(name);
         let typed: BatchStatus = serde_json::from_value(doc.clone()).unwrap();
@@ -892,6 +1047,28 @@ fn extra_cannot_smuggle_known_or_reserved_keys() {
         serde_json::to_value(&batch).is_err(),
         "BatchStatus serialized known key in extra"
     );
+    batch.extra.clear();
+    batch.fixture_recall = None;
+    batch
+        .extra
+        .insert("fixture_recall".into(), json!("smuggled"));
+    assert!(
+        serde_json::to_value(&batch).is_err(),
+        "BatchStatus serialized fixture_recall in extra"
+    );
+    let mut recall_extra = Map::new();
+    recall_extra.insert("checked_at".into(), json!("smuggled"));
+    let bad_recall = FixtureRecall {
+        rule: "x.a".into(),
+        fired: 1,
+        fixtures: 1,
+        checked_at: None,
+        extra: recall_extra,
+    };
+    assert!(
+        serde_json::to_value(&bad_recall).is_err(),
+        "FixtureRecall serialized known key in extra"
+    );
 }
 
 /// Non-nullable optional fields refuse explicit `null`, nullable optional fields keep
@@ -915,6 +1092,15 @@ fn nullability_and_closed_enums_match_the_schemas() {
     let mut status_doc = read_fixture("status-sniffer.json");
     status_doc["coverage"] = Value::Null;
     assert!(serde_json::from_value::<DaemonStatus>(status_doc).is_err());
+    let mut status_null_recall = read_fixture("status-sniffer.json");
+    status_null_recall["fixture_recall"] = Value::Null;
+    assert!(serde_json::from_value::<DaemonStatus>(status_null_recall).is_err());
+    assert!(
+        serde_json::from_value::<FixtureRecall>(json!({
+            "rule": "x.a", "fired": 1, "fixtures": 1, "checked_at": null
+        }))
+        .is_err()
+    );
 
     // Nullable optional fields preserve explicit null vs absent on round-trip.
     let mut status_null_reason = read_fixture("status-sniffer.json");
@@ -1121,6 +1307,74 @@ fn coverage_error_handles_large_signal_sets() {
     status.reason = Some(Some(reason));
     status.coverage = Some(dup);
     assert!(status.coverage_error().is_some());
+}
+
+#[test]
+fn fixture_recall_ratios_and_validation() {
+    let valid_rows = vec![
+        FixtureRecall {
+            rule: "x.full".into(),
+            fired: 3,
+            fixtures: 3,
+            checked_at: Some("2099-01-02T06:00:00Z".into()),
+            extra: Default::default(),
+        },
+        FixtureRecall {
+            rule: "x.partial".into(),
+            fired: 1,
+            fixtures: 4,
+            checked_at: None,
+            extra: Default::default(),
+        },
+        FixtureRecall {
+            rule: "x.zero".into(),
+            fired: 0,
+            fixtures: 2,
+            checked_at: None,
+            extra: Default::default(),
+        },
+    ];
+    assert_eq!(valid_rows[0].recall(), Some(1.0));
+    assert_eq!(valid_rows[1].recall(), Some(0.25));
+    assert_eq!(valid_rows[2].recall(), Some(0.0));
+    assert_eq!(fixture_recall_error(&valid_rows), None);
+
+    let zero_total = FixtureRecall {
+        rule: "x.bad_total".into(),
+        fired: 0,
+        fixtures: 0,
+        checked_at: None,
+        extra: Default::default(),
+    };
+    assert_eq!(zero_total.recall(), None);
+    assert!(
+        fixture_recall_error(std::slice::from_ref(&zero_total))
+            .is_some_and(|e| e.contains("fixtures 0"))
+    );
+
+    let over_total = FixtureRecall {
+        rule: "x.over".into(),
+        fired: 5,
+        fixtures: 4,
+        checked_at: None,
+        extra: Default::default(),
+    };
+    assert_eq!(over_total.recall(), None);
+    assert!(
+        fixture_recall_error(std::slice::from_ref(&over_total))
+            .is_some_and(|e| e.contains("fired"))
+    );
+
+    let mut dup = valid_rows.clone();
+    dup.push(valid_rows[0].clone());
+    assert!(fixture_recall_error(&dup).is_some_and(|e| e.contains("listed twice")));
+
+    let mut status: DaemonStatus =
+        serde_json::from_value(read_fixture("status-sniffer.json")).unwrap();
+    status.fixture_recall = Some(valid_rows);
+    assert_eq!(status.fixture_recall_error(), None);
+    let doc = serde_json::to_value(&status).unwrap();
+    assert_eq!(schema::check(Schema::Status, &doc), None, "{doc}");
 }
 
 #[test]
